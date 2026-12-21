@@ -1,0 +1,25 @@
+name,kind,start_date,end_date,status
+Spring Sale 2022,seasonal,2022-03-17,2022-03-24,confirmed
+Summer Sale 2022,seasonal,2022-06-23,2022-07-07,confirmed
+Autumn Sale 2022,seasonal,2022-11-22,2022-11-29,confirmed
+Winter Sale 2022,seasonal,2022-12-22,2023-01-05,confirmed
+Spring Sale 2023,seasonal,2023-03-16,2023-03-23,confirmed
+Summer Sale 2023,seasonal,2023-06-29,2023-07-13,confirmed
+Autumn Sale 2023,seasonal,2023-11-21,2023-11-28,confirmed
+Winter Sale 2023,seasonal,2023-12-21,2024-01-04,confirmed
+Spring Sale 2024,seasonal,2024-03-14,2024-03-21,confirmed
+Summer Sale 2024,seasonal,2024-06-27,2024-07-11,confirmed
+Autumn Sale 2024,seasonal,2024-11-27,2024-12-04,confirmed
+Winter Sale 2024,seasonal,2024-12-19,2025-01-02,confirmed
+Spring Sale 2025,seasonal,2025-03-13,2025-03-20,confirmed
+Summer Sale 2025,seasonal,2025-06-26,2025-07-10,confirmed
+Autumn Sale 2025,seasonal,2025-09-29,2025-10-06,confirmed
+Winter Sale 2025,seasonal,2025-12-18,2026-01-05,confirmed
+Spring Sale 2026,seasonal,2026-03-19,2026-03-26,confirmed
+Summer Sale 2026,seasonal,2026-06-25,2026-07-09,confirmed
+Autumn Sale 2026,seasonal,2026-10-01,2026-10-08,confirmed
+Winter Sale 2026,seasonal,2026-12-17,2027-01-04,confirmed
+Spring Sale 2027,seasonal,2027-03-18,2027-03-25,confirmed
+Summer Sale 2027,seasonal,2027-06-24,2027-07-08,confirmed
+Autumn Sale 2027,seasonal,2027-09-30,2027-10-07,estimated
+Winter Sale 2027,seasonal,2027-12-16,2028-01-03,estimated

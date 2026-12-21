@@ -1,0 +1,87 @@
+# steam-deal-radar
+
+Cruza tu **wishlist de Steam** con el **historial de descuentos** de cada juego y el **calendario de ofertas estacionales**, y te dice para cada título: *comprar ya*, *esperar a tal oferta (y a qué precio)* o *difícil que llegue al descuento que buscás*.
+
+```
+deal-radar sync      # baja wishlist + historial (incremental)
+deal-radar report    # proyección por juego (+ CSV en reports/)
+deal-radar calendar  # próximas ofertas estacionales
+```
+
+## Setup
+
+```bash
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+cp .env.example .env    # y completá ITAD_API_KEY y STEAM_ID64
+```
+
+- **ITAD_API_KEY**: gratis en <https://isthereanydeal.com/apps/my/> (registrás una app).
+- **STEAM_ID64**: los 17 dígitos de tu cuenta (<https://steamid.io>).
+- La wishlist tiene que ser **pública**: Perfil → Editar perfil → Privacidad → *Detalles del juego: Público*.
+- `COUNTRY=AR` → precios de la tienda argentina (Steam cobra en US$, antes de impuestos).
+
+## Uso
+
+```bash
+deal-radar sync                       # primera vez baja desde HISTORY_SINCE; después solo lo nuevo
+deal-radar report                     # objetivo por defecto: −50%
+deal-radar report --min-cut 75        # más exigente
+deal-radar report --only COMPRAR,ESPERAR
+deal-radar sync --full                # re-baja todo el historial
+```
+
+### Veredictos
+
+| Veredicto | Cuándo |
+|---|---|
+| **COMPRAR** | Ahora tiene ≥ el descuento objetivo, o está en su mínimo histórico (±2%). |
+| **ESPERAR** | En las últimas estacionales llegó al objetivo con frecuencia ≥ 50% → te dice cuál es la próxima, el descuento esperado y el precio estimado. |
+| **DIFÍCIL** | Rebaja, pero no tanto (te muestra el descuento típico y la probabilidad de llegar al objetivo en las estacionales conocidas), o directamente no rebaja. |
+| **POCOS DATOS** | Juego nuevo o con menos de 2 estacionales en su historial. |
+| **SIN DATOS** | IsThereAnyDeal no lo tiene. |
+
+## Cómo proyecta
+
+Modelo deliberadamente simple y auditable (`src/deal_radar/analysis.py`):
+
+1. Por cada oferta estacional pasada en la que el juego ya existía, toma el **descuento máximo durante la ventana del evento**.
+2. **Acierto** = ese descuento alcanzó `--min-cut`.
+3. **Probabilidad** para la próxima estacional = aciertos en las últimas `--lookback` (6) estacionales, **ponderadas por recencia** (la más reciente pesa 6, la más vieja 1).
+4. **Descuento esperado** = mediana de los últimos 3 descuentos estacionales > 0 (los juegos tienden a rebajar más con el tiempo, así que manda lo reciente).
+
+Además guarda el mínimo histórico, el mejor descuento y los días con descuento en el último año (en el CSV).
+
+## Calendario
+
+`data/sales_calendar.csv` tiene las estacionales desde 2022. Las futuras vienen del calendario oficial de Steamworks (*Upcoming Events*); las que Valve todavía no anunció están marcadas `estimated`. Cuando Valve publique la segunda mitad de 2027, actualizá esas filas (columna `status` → `confirmed`). Las fechas pasadas conviene verificarlas contra <https://steamdb.info/sales/history/>.
+
+Podés agregar festivales temáticos con otro `kind` (por ahora el modelo usa solo `seasonal`).
+
+## Datos
+
+Todo queda en DuckDB (`data/deal_radar.duckdb`), así que podés consultarlo directo:
+
+```sql
+-- duckdb data/deal_radar.duckdb
+SELECT g.title, h.ts, h.price, h.cut
+FROM price_history h JOIN games g USING (itad_id)
+WHERE g.on_wishlist ORDER BY g.title, h.ts;
+```
+
+Tablas: `games` (wishlist + mapeo appid → id de ITAD) y `price_history` (cambios de precio en Steam).
+
+## Fuentes y límites
+
+- Wishlist: `IWishlistService/GetWishlist/v1` (API pública de Steam).
+- Historial: IsThereAnyDeal API (`games/lookup/v1`, `games/history/v2`, tienda Steam = id 61). Si ITAD cambia de versión, se ajusta en `src/deal_radar/itad.py`.
+- El historial de ITAD registra **cambios** de precio; un descuento de pocas horas fuera de una estacional puede no aparecer.
+- Es una proyección estadística, no una garantía: los publishers cambian de política (y algunos, como Nintendo, casi no rebajan).
+
+## Tests
+
+```bash
+pytest
+```
+
+Los tests mockean Steam e ITAD (no hacen red) e incluyen un recorrido completo `sync` → `sync` incremental → `report`.
