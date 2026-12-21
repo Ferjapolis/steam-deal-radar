@@ -40,12 +40,5 @@ class Settings:
         )
 
     def require_sync(self) -> None:
-        missing = [
-            name
-            for name, value in (("ITAD_API_KEY", self.itad_api_key), ("STEAM_ID64", self.steam_id64))
-            if not value
-        ]
-        if missing:
-            raise SystemExit(
-                f"Faltan variables en .env: {', '.join(missing)}. Copiá .env.example a .env y completalas."
-            )
+        if not self.steam_id64:
+            raise SystemExit("Falta STEAM_ID64 en .env. Copiá .env.example a .env y completala.")

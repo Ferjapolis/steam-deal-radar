@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 
 import httpx
 import pytest
 from rich.console import Console
 
 from deal_radar import cli
-from deal_radar.db import Store
+from deal_radar.analysis import Verdict, analyze_game
+from deal_radar.db import Store, snapshot_key
 from deal_radar.itad import ItadClient, parse_ts
+from deal_radar.models import PricePoint
 from deal_radar.steam import WishlistUnavailable, fetch_wishlist
 
 from conftest import ROOT, seasonal_pattern
@@ -123,3 +125,75 @@ def test_end_to_end_sync_and_report(tmp_path, monkeypatch, calendar, capsys):
     rows = csv_path.read_text(encoding="utf-8").splitlines()
     assert len(rows) == 3
     assert "Winter Sale 2026" in rows[1]
+
+
+def snapshot(ts: datetime, cut: int) -> PricePoint:
+    return PricePoint(ts=ts, price=10 * (1 - cut / 100), regular=10, cut=cut)
+
+
+def analyze_snapshots(calendar, points, today):
+    return analyze_game(
+        appid=1, title="x", priority=1, points=points, events=calendar, today=today, snapshots=True
+    )
+
+
+def test_snapshots_only_count_events_observed(calendar):
+    # una foto en la Winter Sale 2025 no dice nada de las estacionales siguientes
+    points = [snapshot(datetime(2025, 12, 20, 20), 80), snapshot(datetime(2026, 12, 10, 12), 0)]
+    report = analyze_snapshots(calendar, points, date(2026, 12, 10))
+    assert [cut for _, cut in report.seasonal_cuts] == [80]
+    assert report.verdict == Verdict.FEW_DATA
+
+
+def test_snapshots_buy_without_historical_low_and_expire(calendar):
+    points = [snapshot(datetime(2026, 12, 20, 20), 20)]
+    today = date(2026, 12, 21)
+    assert analyze_snapshots(calendar, points, today).verdict == Verdict.FEW_DATA
+
+    points = [snapshot(datetime(2026, 12, 20, 20), 75)]
+    report = analyze_snapshots(calendar, points, today)
+    assert report.verdict == Verdict.BUY and report.low_price is None
+    assert "mínimo" not in report.reason
+
+    stale = analyze_snapshots(calendar, points, date(2027, 2, 1))
+    assert stale.verdict == Verdict.FEW_DATA and "corré sync" in stale.reason
+
+
+def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = request.url
+        if url.host == "api.steampowered.com":
+            return httpx.Response(200, json={"response": {"items": [{"appid": 100}, {"appid": 200}]}})
+        assert url.host == "store.steampowered.com"
+        assert url.params["cc"] == "AR"
+        if url.params["filters"] == "basic":
+            return httpx.Response(200, json={url.params["appids"]: {"success": True, "data": {"name": f"Juego {url.params['appids']}"}}})
+        price = {"currency": "USD", "initial": 1000, "final": 250, "discount_percent": 75}
+        return httpx.Response(200, json={
+            "100": {"success": True, "data": {"price_overview": price}},
+            "200": {"success": True, "data": []},  # gratis
+        })
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(cli, "make_client", lambda: httpx.Client(transport=transport))
+    monkeypatch.setattr(cli, "console", Console(width=250, force_terminal=False))
+    monkeypatch.chdir(tmp_path)
+    env = tmp_path / ".env"
+    env.write_text(
+        "ITAD_API_KEY=\nSTEAM_ID64=76561190000000000\nCOUNTRY=AR\n"
+        f"DB_PATH={tmp_path / 'radar.duckdb'}\nCALENDAR_PATH={ROOT / 'data' / 'sales_calendar.csv'}\n"
+    )
+    for key in ("ITAD_API_KEY", "STEAM_ID64", "COUNTRY", "DB_PATH", "CALENDAR_PATH", "HISTORY_SINCE"):
+        monkeypatch.delenv(key, raising=False)
+
+    assert cli.main(["--env", str(env), "sync"]) == 0
+    store = Store(tmp_path / "radar.duckdb")
+    [point] = store.history(snapshot_key(100))
+    assert (point.price, point.regular, point.cut) == (2.5, 10.0, 75)
+    assert store.history(snapshot_key(200)) == []
+    assert store.appids_pending_lookup() == [100, 200]  # ITAD los buscará cuando haya clave
+    store.close()
+
+    assert cli.main(["--env", str(env), "report", "--no-csv"]) == 0
+    out = capsys.readouterr().out
+    assert "Juego 100" in out and "COMPRAR" in out and "Fuente provisional" in out

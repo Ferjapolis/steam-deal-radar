@@ -40,6 +40,10 @@ class GameRow:
     priority: int | None
 
 
+def snapshot_key(appid: int) -> str:
+    return f"steam:{appid}"
+
+
 class Store:
     def __init__(self, path: Path | str):
         if str(path) != ":memory:":
@@ -78,9 +82,12 @@ class Store:
 
     def save_lookup(self, appid: int, game: ItadGame | None) -> None:
         self.con.execute(
-            "UPDATE games SET itad_id = ?, title = ?, lookup_done = TRUE WHERE appid = ?",
+            "UPDATE games SET itad_id = ?, title = COALESCE(?, title), lookup_done = TRUE WHERE appid = ?",
             [game.id if game else None, game.title if game else None, appid],
         )
+
+    def save_title(self, appid: int, title: str) -> None:
+        self.con.execute("UPDATE games SET title = ? WHERE appid = ?", [title, appid])
 
     def wishlist_games(self) -> list[GameRow]:
         rows = self.con.execute(
@@ -93,6 +100,8 @@ class Store:
         return [GameRow(*r) for r in rows]
 
     # --- historial ------------------------------------------------------
+    # price_history.itad_id es la clave de la serie: el id de ITAD o, para las
+    # fotos tomadas de la tienda, `snapshot_key(appid)`.
     def last_history_ts(self, itad_id: str) -> datetime | None:
         row = self.con.execute(
             "SELECT max(ts) FROM price_history WHERE itad_id = ?", [itad_id]

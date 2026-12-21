@@ -4,16 +4,17 @@ import argparse
 from datetime import date, timedelta
 from pathlib import Path
 
+import httpx
 from rich.console import Console
 
 from .analysis import analyze_game, sort_reports
 from .calendar import load_calendar, upcoming
 from .config import Settings
-from .db import Store
+from .db import Store, snapshot_key
 from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
-from .steam import WishlistUnavailable, fetch_wishlist
+from .steam import WishlistUnavailable, fetch_prices, fetch_title, fetch_wishlist
 
 console = Console()
 
@@ -30,6 +31,10 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
                 return 1
             store.replace_wishlist(wishlist)
             console.print(f"Wishlist: [bold]{len(wishlist)}[/] juegos.")
+
+            if not settings.itad_api_key:
+                _sync_store_prices(store, http, settings.country)
+                return 0
 
             itad = ItadClient(settings.itad_api_key, http)
             pending = store.appids_pending_lookup()
@@ -62,17 +67,41 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         store.close()
 
 
+def _sync_store_prices(store: Store, http: httpx.Client, country: str) -> None:
+    """Fuente provisional sin ITAD: guarda una foto del precio actual de la tienda."""
+    console.print("[yellow]Sin ITAD_API_KEY: guardo el precio actual de la tienda de Steam.[/]")
+    games = store.wishlist_games()
+    with console.status("Consultando precios...") as status:
+        prices = fetch_prices(http, [g.appid for g in games], country)
+        for appid, point in prices.items():
+            store.insert_history(snapshot_key(appid), [point])
+
+        untitled = [g.appid for g in games if not g.title]
+        for i, appid in enumerate(untitled, 1):
+            status.update(f"Nombre {i}/{len(untitled)}")
+            try:
+                title = fetch_title(http, appid, country)
+            except httpx.HTTPStatusError:
+                console.print("[yellow]Steam limitó las consultas; los nombres que faltan se piden en el próximo sync.[/]")
+                break
+            if title:
+                store.save_title(appid, title)
+    console.print(f"Precios guardados: [bold]{len(prices)}[/] de {len(games)} juegos.")
+
+
 def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
     if not settings.db_path.exists():
         console.print("[red]No hay datos todavía. Corré primero: deal-radar sync[/]")
         return 1
     today = date.fromisoformat(args.today) if args.today else date.today()
     events = load_calendar(settings.calendar_path)
+    snapshots = not settings.itad_api_key
     store = Store(settings.db_path)
     try:
         reports = []
         for game in store.wishlist_games():
-            points = store.history(game.itad_id) if game.itad_id else []
+            key = snapshot_key(game.appid) if snapshots else game.itad_id
+            points = store.history(key) if key else []
             reports.append(
                 analyze_game(
                     appid=game.appid,
@@ -83,6 +112,7 @@ def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
                     today=today,
                     min_cut=args.min_cut,
                     lookback=args.lookback,
+                    snapshots=snapshots,
                 )
             )
     finally:
@@ -93,6 +123,11 @@ def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
         wanted = {v.strip().upper() for v in args.only.split(",")}
         reports = [r for r in reports if r.verdict.upper() in wanted]
     render_reports(reports, min_cut=args.min_cut, console=console)
+    if snapshots:
+        console.print(
+            "[yellow]Fuente provisional (tienda de Steam): sin mínimo histórico, y las proyecciones "
+            "solo usan las estacionales en las que corriste sync.[/]"
+        )
     if not args.no_csv:
         path = write_csv(reports, Path(args.csv) if args.csv else default_csv_path(today))
         console.print(f"[dim]CSV: {path}[/]")

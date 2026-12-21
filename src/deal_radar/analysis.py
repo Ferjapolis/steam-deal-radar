@@ -23,6 +23,9 @@ from .models import PricePoint, SaleEvent
 
 SEASONAL = "seasonal"
 NEAR_LOW_TOLERANCE = 1.02  # precio actual dentro del 2% del mínimo histórico
+SNAPSHOT_MAX_AGE_DAYS = 2  # una foto más vieja ya no vale como "precio actual"
+STEAM_SALE_START = timedelta(hours=18)  # UTC; las ofertas cambian ~10 h del Pacífico
+STEAM_SALE_END = timedelta(hours=17)
 
 
 class Verdict:
@@ -67,7 +70,7 @@ class GameReport:
     hit_rate: float | None = None
     typical_cut: int | None = None
     best_cut: int = 0
-    days_discounted_365: int = 0
+    days_discounted_365: int | None = 0
     forecast: Forecast | None = None
     verdict: str = Verdict.NO_DATA
     reason: str = ""
@@ -103,6 +106,14 @@ def max_cut_during(points: list[PricePoint], event: SaleEvent) -> int | None:
     return max(cuts) if cuts else None
 
 
+def max_cut_observed(points: list[PricePoint], event: SaleEvent) -> int | None:
+    """Como `max_cut_during`, pero para fotos sueltas: solo cuenta las tomadas
+    durante el evento, porque una foto no dice nada sobre los días siguientes."""
+    start = _start_of(event.start) + STEAM_SALE_START
+    end = _start_of(event.end) + STEAM_SALE_END
+    return max((p.cut for p in points if start <= p.ts <= end), default=None)
+
+
 def days_discounted(points: list[PricePoint], since: datetime, until: datetime) -> int:
     """Días (aprox.) con algún descuento > 0 en el rango."""
     if not points or until <= since:
@@ -135,28 +146,38 @@ def analyze_game(
     today: date,
     min_cut: int = 50,
     lookback: int = 6,
+    snapshots: bool = False,
 ) -> GameReport:
+    """Con `snapshots=True`, `points` son fotos del precio y no un historial de cambios."""
     report = GameReport(appid=appid, title=title, priority=priority)
     if not points:
-        report.reason = "IsThereAnyDeal no tiene historial de Steam para este juego."
+        report.reason = (
+            "Sin precio guardado: gratis, sin lanzar, no disponible en tu país o falta correr sync."
+            if snapshots
+            else "IsThereAnyDeal no tiene historial de Steam para este juego."
+        )
         return report
 
     now = _end_of(today)
-    current = state_at(points, now) or points[-1]
+    current = points[-1] if snapshots else state_at(points, now) or points[-1]
     report.currency = current.currency
     report.regular = current.regular
     report.current_price = current.price
     report.current_cut = current.cut
 
-    low = min(points, key=lambda p: (p.price, p.ts))
-    report.low_price, report.low_date = low.price, low.ts.date()
     report.best_cut = max(p.cut for p in points)
-    report.days_discounted_365 = days_discounted(points, now - timedelta(days=365), now)
+    if snapshots:
+        # Con fotos sueltas no se puede saber el mínimo ni cuántos días estuvo rebajado.
+        report.days_discounted_365 = None
+    else:
+        low = min(points, key=lambda p: (p.price, p.ts))
+        report.low_price, report.low_date = low.price, low.ts.date()
+        report.days_discounted_365 = days_discounted(points, now - timedelta(days=365), now)
 
     seasonal = [e for e in events if e.kind == SEASONAL]
     past = [e for e in seasonal if e.end < today]
     for event in past:
-        cut = max_cut_during(points, event)
+        cut = (max_cut_observed if snapshots else max_cut_during)(points, event)
         if cut is not None:
             report.seasonal_cuts.append((event, cut))
 
@@ -185,6 +206,12 @@ def analyze_game(
             known_events=len(future),
         )
 
+    age = (today - points[-1].ts.date()).days
+    if snapshots and age > SNAPSHOT_MAX_AGE_DAYS:
+        report.verdict = Verdict.FEW_DATA
+        report.reason = f"Último precio visto el {points[-1].ts:%d/%m/%Y}: corré sync."
+        return report
+
     _decide(report, min_cut=min_cut, observations=len(recent))
     return report
 
@@ -200,7 +227,8 @@ def _decide(r: GameReport, *, min_cut: int, observations: int) -> None:
 
     if r.current_cut >= min_cut or at_low:
         bits = [f"−{r.current_cut}% ahora ({money(r.current_price)})"]
-        bits.append("en su mínimo histórico" if at_low else f"mínimo histórico {money(r.low_price)}")
+        if r.low_price is not None:
+            bits.append("en su mínimo histórico" if at_low else f"mínimo histórico {money(r.low_price)}")
         r.verdict, r.reason = Verdict.BUY, ", ".join(bits)
         return
 

@@ -14,13 +14,23 @@ Necesitás [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```bash
 uv sync                 # crea .venv e instala el proyecto + dependencias de desarrollo
-cp .env.example .env    # y completá ITAD_API_KEY y STEAM_ID64
+cp .env.example .env    # y completá STEAM_ID64 (e ITAD_API_KEY si tenés una)
 ```
 
 - **ITAD_API_KEY**: gratis en <https://isthereanydeal.com/apps/my/> (registrás una app).
 - **STEAM_ID64**: los 17 dígitos de tu cuenta (<https://steamid.io>).
 - La wishlist tiene que ser **pública**: Perfil → Editar perfil → Privacidad → *Detalles del juego: Público*.
 - `COUNTRY=AR` → precios de la tienda argentina (Steam cobra en US$, antes de impuestos).
+
+## Sin clave de ITAD (fuente provisional)
+
+El registro de aplicaciones nuevas en IsThereAnyDeal está suspendido (prevén reabrirlo en el primer trimestre de 2027). Si `ITAD_API_KEY` está vacía, `sync` guarda una foto del precio actual de la tienda de Steam (`store.steampowered.com/api/appdetails`, sin clave y sin documentación oficial) y `report` trabaja con esas fotos:
+
+- **COMPRAR** solo si el descuento actual alcanza `--min-cut`; no hay mínimo histórico.
+- Una estacional cuenta para proyectar solo si corriste `sync` mientras estaba activa, y hacen falta dos.
+- Si la última foto tiene más de 2 días, el juego sale como **POCOS DATOS** hasta que vuelvas a correr `sync`.
+
+Cuando tengas la clave, completala en `.env` y corré `sync --full`: `report` pasa a usar el historial de ITAD.
 
 ## Uso
 

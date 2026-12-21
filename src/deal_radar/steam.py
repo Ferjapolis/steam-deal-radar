@@ -5,9 +5,12 @@ from datetime import datetime, timezone
 import httpx
 
 from .http import request_json
-from .models import WishlistItem
+from .models import PricePoint, WishlistItem
 
 WISHLIST_URL = "https://api.steampowered.com/IWishlistService/GetWishlist/v1/"
+# Endpoint de la tienda, sin clave y sin documentación oficial.
+APPDETAILS_URL = "https://store.steampowered.com/api/appdetails"
+PRICE_BATCH = 100
 
 
 class WishlistUnavailable(RuntimeError):
@@ -36,3 +39,45 @@ def fetch_wishlist(client: httpx.Client, steam_id64: str) -> list[WishlistItem]:
             )
         )
     return result
+
+
+def fetch_prices(client: httpx.Client, appids: list[int], country: str) -> dict[int, PricePoint]:
+    """Foto del precio actual de cada juego. Omite los que no tienen precio
+    (gratis, sin lanzar o no disponibles en el país)."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+    prices: dict[int, PricePoint] = {}
+    for i in range(0, len(appids), PRICE_BATCH):
+        batch = appids[i : i + PRICE_BATCH]
+        data = request_json(
+            client,
+            "GET",
+            APPDETAILS_URL,
+            params={"appids": ",".join(map(str, batch)), "cc": country, "filters": "price_overview"},
+        )
+        for appid in batch:
+            details = _details(data, appid)
+            overview = details.get("price_overview")
+            if not overview:
+                continue
+            prices[appid] = PricePoint(
+                ts=now,
+                price=overview["final"] / 100,
+                regular=overview["initial"] / 100,
+                cut=int(overview.get("discount_percent") or 0),
+                currency=overview.get("currency", "USD"),
+            )
+    return prices
+
+
+def fetch_title(client: httpx.Client, appid: int, country: str) -> str | None:
+    data = request_json(
+        client, "GET", APPDETAILS_URL, params={"appids": appid, "cc": country, "filters": "basic"}
+    )
+    return _details(data, appid).get("name")
+
+
+def _details(data: object, appid: int) -> dict:
+    """`data` del juego; Steam manda `[]` cuando no hay nada que mostrar."""
+    entry = (data or {}).get(str(appid)) or {}
+    details = entry.get("data") if entry.get("success") else None
+    return details if isinstance(details, dict) else {}

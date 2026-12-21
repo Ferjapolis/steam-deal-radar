@@ -25,8 +25,11 @@ def _usd(value: float | None) -> str:
 
 def render_reports(reports: list[GameReport], *, min_cut: int, console: Console | None = None) -> None:
     console = console or Console()
+    goal = f"−{min_cut}%"
+    if any(r.low_price is not None for r in reports):
+        goal += " o mínimo histórico"
     table = Table(
-        title=f"Wishlist — objetivo: −{min_cut}% o mínimo histórico (precios en US$)",
+        title=f"Wishlist — objetivo: {goal} (precios en US$)",
         show_lines=False,
         header_style="bold",
     )
