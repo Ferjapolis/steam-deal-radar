@@ -3,16 +3,17 @@
 Cruza tu **wishlist de Steam** con el **historial de descuentos** de cada juego y el **calendario de ofertas estacionales**, y te dice para cada título: *comprar ya*, *esperar a tal oferta (y a qué precio)* o *difícil que llegue al descuento que buscás*.
 
 ```
-deal-radar sync      # baja wishlist + historial (incremental)
-deal-radar report    # proyección por juego (+ CSV en reports/)
-deal-radar calendar  # próximas ofertas estacionales
+uv run deal-radar sync      # baja wishlist + historial (incremental)
+uv run deal-radar report    # proyección por juego (+ CSV en reports/)
+uv run deal-radar calendar  # próximas ofertas estacionales
 ```
 
 ## Setup
 
+Necesitás [uv](https://docs.astral.sh/uv/getting-started/installation/).
+
 ```bash
-python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
+uv sync                 # crea .venv e instala el proyecto + dependencias de desarrollo
 cp .env.example .env    # y completá ITAD_API_KEY y STEAM_ID64
 ```
 
@@ -24,11 +25,11 @@ cp .env.example .env    # y completá ITAD_API_KEY y STEAM_ID64
 ## Uso
 
 ```bash
-deal-radar sync                       # primera vez baja desde HISTORY_SINCE; después solo lo nuevo
-deal-radar report                     # objetivo por defecto: −50%
-deal-radar report --min-cut 75        # más exigente
-deal-radar report --only COMPRAR,ESPERAR
-deal-radar sync --full                # re-baja todo el historial
+uv run deal-radar sync                # primera vez baja desde HISTORY_SINCE; después solo lo nuevo
+uv run deal-radar report              # objetivo por defecto: −50%
+uv run deal-radar report --min-cut 75 # más exigente
+uv run deal-radar report --only COMPRAR,ESPERAR
+uv run deal-radar sync --full         # re-baja todo el historial
 ```
 
 ### Veredictos
@@ -81,7 +82,7 @@ Tablas: `games` (wishlist + mapeo appid → id de ITAD) y `price_history` (cambi
 ## Tests
 
 ```bash
-pytest
+uv run pytest
 ```
 
 Los tests mockean Steam e ITAD (no hacen red) e incluyen un recorrido completo `sync` → `sync` incremental → `report`.
