@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Steam Deal Radar</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f5f6f8; --card: #fff; --text: #1b1f24; --muted: #667085; --line: #e4e7ec; --buy: #16794a; --wait: #a15c00; --hard: #b42318; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #12151a; --card: #1b2028; --text: #e6e9ee; --muted: #98a2b3; --line: #2c333f; --buy: #4ade80; --wait: #fbbf24; --hard: #f87171; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 1.5rem; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  #notice { border-left: 3px solid var(--wait); padding-left: 10px; }
+  #summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; }
+  button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; text-align: left; }
+  button[aria-pressed="true"] { border-color: var(--text); }
+  button b { display: block; font-size: 1.4rem; }
+  input { width: 100%; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  ul { list-style: none; padding: 0; }
+  li { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; }
+  li > div:first-child { flex: 1 1 320px; }
+  li a { color: inherit; font-weight: 600; text-decoration: none; }
+  li a:hover { text-decoration: underline; }
+  .price { text-align: right; margin-left: auto; font-variant-numeric: tabular-nums; }
+  .price s { color: var(--muted); margin-right: 6px; }
+  .tag { font-size: .75rem; font-weight: 700; margin-right: 8px; color: var(--muted); }
+  .COMPRAR { color: var(--buy); } .ESPERAR { color: var(--wait); } .DIFÍCIL { color: var(--hard); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Steam Deal Radar</h1>
+  <p class="muted" id="meta">Cargando…</p>
+  <p class="muted" id="notice" hidden></p>
+  <div id="summary"></div>
+  <input id="search" type="search" placeholder="Buscar juego…" aria-label="Buscar juego">
+  <ul id="games"></ul>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, text = "", className = "") => Object.assign(document.createElement(tag), { textContent: text, className });
+  let data, filter = null;
+
+  function price(game) {
+    const box = el("div", "", "price");
+    if (game.current_price === null) return box;
+    const money = (v) => `${game.currency === "USD" ? "US$" : game.currency + " "}${v.toFixed(2)}`;
+    if (game.current_cut) box.append(el("s", money(game.regular)));
+    box.append(el("strong", money(game.current_price)));
+    if (game.current_cut) box.append(el("div", `−${game.current_cut}%`, "COMPRAR"));
+    return box;
+  }
+
+  function row(game) {
+    const item = el("li"), info = el("div");
+    const link = el("a", game.title);
+    link.href = `https://store.steampowered.com/app/${game.appid}/`;
+    link.target = "_blank";
+    link.rel = "noopener";
+    info.append(el("span", game.verdict, `tag ${game.verdict}`), link, el("div", game.reason, "muted"));
+    item.append(info, price(game));
+    return item;
+  }
+
+  function renderList() {
+    const query = $("search").value.trim().toLowerCase();
+    const games = data.games.filter((g) => (!filter || g.verdict === filter) && g.title.toLowerCase().includes(query));
+    $("games").replaceChildren(...(games.length ? games.map(row) : [el("li", "No hay juegos para mostrar.")]));
+  }
+
+  function renderSummary() {
+    const entries = [["Todos", null, data.games.length], ...Object.entries(data.summary).map(([v, n]) => [v, v, n])];
+    $("summary").replaceChildren(...entries.map(([label, verdict, count]) => {
+      const button = el("button");
+      button.append(el("b", count, verdict ?? ""), label);
+      button.setAttribute("aria-pressed", filter === verdict);
+      button.onclick = () => { filter = verdict; renderSummary(); renderList(); };
+      return button;
+    }));
+  }
+
+  fetch("data.json", { cache: "no-store" })
+    .then((response) => { if (!response.ok) throw new Error(response.status); return response.json(); })
+    .then((json) => {
+      data = json;
+      $("meta").textContent = `Generado el ${data.generated_on} · objetivo −${data.min_cut}% · ${data.source}`;
+      $("notice").textContent = data.notice ?? "";
+      $("notice").hidden = !data.notice;
+      $("search").oninput = renderList;
+      renderSummary();
+      renderList();
+    })
+    .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
+</script>
+</body>
+</html>

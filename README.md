@@ -5,6 +5,7 @@ Cruza tu **wishlist de Steam** con el **historial de descuentos** de cada juego 
 ```
 uv run deal-radar sync      # baja wishlist + historial (incremental)
 uv run deal-radar report    # proyección por juego (+ CSV en reports/)
+uv run deal-radar web       # resumen en el navegador (http://127.0.0.1:9730)
 uv run deal-radar calendar  # próximas ofertas estacionales
 ```
 
@@ -51,6 +52,10 @@ uv run deal-radar sync --full         # re-baja todo el historial
 | **DIFÍCIL** | Rebaja, pero no tanto (te muestra el descuento típico y la probabilidad de llegar al objetivo en las estacionales conocidas), o directamente no rebaja. |
 | **POCOS DATOS** | Juego nuevo o con menos de 2 estacionales en su historial. |
 | **SIN DATOS** | IsThereAnyDeal no lo tiene. |
+
+## Web
+
+`uv run deal-radar web` genera `reports/web/data.json` + `index.html` y los sirve solo en tu máquina (Ctrl+C para salir). Acepta `--min-cut`, `--lookback`, `--port` y `--no-open`. Los datos se calculan al arrancar: después de un `sync`, volvé a correrlo.
 
 ## Cómo proyecta
 

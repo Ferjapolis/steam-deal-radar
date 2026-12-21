@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 from rich.console import Console
 
-from .analysis import analyze_game, sort_reports
+from .analysis import GameReport, analyze_game, sort_reports
 from .calendar import load_calendar, upcoming
 from .config import Settings
 from .db import Store, snapshot_key
@@ -15,8 +15,14 @@ from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
 from .steam import WishlistUnavailable, fetch_prices, fetch_title, fetch_wishlist
+from .web import build_site, serve
 
 console = Console()
+
+SNAPSHOT_NOTICE = (
+    "Fuente provisional (tienda de Steam): sin mínimo histórico, y las proyecciones "
+    "solo usan las estacionales en las que corriste sync."
+)
 
 
 def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
@@ -89,11 +95,7 @@ def _sync_store_prices(store: Store, http: httpx.Client, country: str) -> None:
     console.print(f"Precios guardados: [bold]{len(prices)}[/] de {len(games)} juegos.")
 
 
-def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
-    if not settings.db_path.exists():
-        console.print("[red]No hay datos todavía. Corré primero: deal-radar sync[/]")
-        return 1
-    today = date.fromisoformat(args.today) if args.today else date.today()
+def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:
     events = load_calendar(settings.calendar_path)
     snapshots = not settings.itad_api_key
     store = Store(settings.db_path)
@@ -118,19 +120,55 @@ def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
     finally:
         store.close()
 
-    reports = sort_reports(reports)
+    return sort_reports(reports)
+
+
+def _has_data(settings: Settings) -> bool:
+    if not settings.db_path.exists():
+        console.print("[red]No hay datos todavía. Corré primero: deal-radar sync[/]")
+        return False
+    return True
+
+
+def _today(args: argparse.Namespace) -> date:
+    return date.fromisoformat(args.today) if args.today else date.today()
+
+
+def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
+    if not _has_data(settings):
+        return 1
+    today = _today(args)
+    reports = _build_reports(settings, args, today)
     if args.only:
         wanted = {v.strip().upper() for v in args.only.split(",")}
         reports = [r for r in reports if r.verdict.upper() in wanted]
     render_reports(reports, min_cut=args.min_cut, console=console)
-    if snapshots:
-        console.print(
-            "[yellow]Fuente provisional (tienda de Steam): sin mínimo histórico, y las proyecciones "
-            "solo usan las estacionales en las que corriste sync.[/]"
-        )
+    if not settings.itad_api_key:
+        console.print(f"[yellow]{SNAPSHOT_NOTICE}[/]")
     if not args.no_csv:
         path = write_csv(reports, Path(args.csv) if args.csv else default_csv_path(today))
         console.print(f"[dim]CSV: {path}[/]")
+    return 0
+
+
+def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
+    if not _has_data(settings):
+        return 1
+    today = _today(args)
+    snapshots = not settings.itad_api_key
+    out_dir = build_site(
+        _build_reports(settings, args, today),
+        Path("reports") / "web",
+        today=today,
+        min_cut=args.min_cut,
+        source="tienda de Steam" if snapshots else "IsThereAnyDeal",
+        notice=SNAPSHOT_NOTICE if snapshots else None,
+    )
+    try:
+        serve(out_dir, args.port, open_browser=not args.no_open)
+    except OSError as exc:
+        console.print(f"[red]No se pudo usar el puerto {args.port}: {exc}. Probá con --port.[/]")
+        return 1
     return 0
 
 
@@ -160,6 +198,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.add_argument("--no-csv", action="store_true", help="no escribir CSV")
     p_rep.add_argument("--today", help=argparse.SUPPRESS)  # para pruebas / simular fechas
     p_rep.set_defaults(func=cmd_report)
+
+    p_web = sub.add_parser("web", help="muestra el resumen en el navegador")
+    p_web.add_argument("--min-cut", type=int, default=50, help="descuento objetivo en %% (default 50)")
+    p_web.add_argument("--lookback", type=int, default=6, help="estacionales a considerar (default 6)")
+    p_web.add_argument("--port", type=int, default=9730, help="puerto local (default 9730)")
+    p_web.add_argument("--no-open", action="store_true", help="no abrir el navegador")
+    p_web.add_argument("--today", help=argparse.SUPPRESS)
+    p_web.set_defaults(func=cmd_web)
 
     p_cal = sub.add_parser("calendar", help="próximas ofertas estacionales")
     p_cal.set_defaults(func=cmd_calendar)

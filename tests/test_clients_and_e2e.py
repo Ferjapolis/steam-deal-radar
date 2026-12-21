@@ -197,3 +197,11 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     assert cli.main(["--env", str(env), "report", "--no-csv"]) == 0
     out = capsys.readouterr().out
     assert "Juego 100" in out and "COMPRAR" in out and "Fuente provisional" in out
+
+    served = []
+    monkeypatch.setattr(cli, "serve", lambda directory, port, open_browser: served.append(directory))
+    assert cli.main(["--env", str(env), "web", "--no-open"]) == 0
+    assert (served[0] / "index.html").exists()
+    data = json.loads((served[0] / "data.json").read_text(encoding="utf-8"))
+    assert data["summary"] == {"COMPRAR": 1, "SIN DATOS": 1} and data["notice"]
+    assert data["games"][0]["title"] == "Juego 100"
