@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +29,12 @@ CREATE TABLE IF NOT EXISTS price_history (
     cut      INTEGER   NOT NULL,
     currency VARCHAR   NOT NULL,
     PRIMARY KEY (itad_id, ts)
+);
+
+CREATE TABLE IF NOT EXISTS game_details (
+    appid      INTEGER PRIMARY KEY,
+    details    VARCHAR   NOT NULL,  -- JSON de la ficha de la tienda
+    fetched_at TIMESTAMP NOT NULL DEFAULT now()
 );
 """
 
@@ -88,6 +95,16 @@ class Store:
 
     def save_title(self, appid: int, title: str) -> None:
         self.con.execute("UPDATE games SET title = ? WHERE appid = ?", [title, appid])
+
+    def save_details(self, appid: int, details: dict) -> None:
+        self.con.execute(
+            "INSERT OR REPLACE INTO game_details (appid, details) VALUES (?, ?)",
+            [appid, json.dumps(details, ensure_ascii=False)],
+        )
+
+    def details(self) -> dict[int, dict]:
+        rows = self.con.execute("SELECT appid, details FROM game_details").fetchall()
+        return {appid: json.loads(raw) for appid, raw in rows}
 
     def wishlist_games(self) -> list[GameRow]:
         rows = self.con.execute(

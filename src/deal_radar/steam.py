@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from html import unescape
 
 import httpx
 
@@ -69,11 +70,35 @@ def fetch_prices(client: httpx.Client, appids: list[int], country: str) -> dict[
     return prices
 
 
-def fetch_title(client: httpx.Client, appid: int, country: str) -> str | None:
+def fetch_details(client: httpx.Client, appid: int, country: str) -> dict:
+    """Ficha del juego para mostrar; `{}` si la tienda no la publica en tu país."""
     data = request_json(
-        client, "GET", APPDETAILS_URL, params={"appids": appid, "cc": country, "filters": "basic"}
+        client,
+        "GET",
+        APPDETAILS_URL,
+        params={
+            "appids": appid,
+            "cc": country,
+            "l": "spanish",
+            "filters": "basic,genres,categories,release_date,developers,metacritic",
+        },
     )
-    return _details(data, appid).get("name")
+    raw = _details(data, appid)
+    if not raw:
+        return {}
+    release = raw.get("release_date") or {}
+    return {
+        "name": raw.get("name"),
+        "description": unescape(raw.get("short_description") or ""),
+        "image": raw.get("header_image"),
+        "genres": [g["description"] for g in raw.get("genres") or []],
+        "categories": [c["description"] for c in raw.get("categories") or []],
+        "developers": raw.get("developers") or [],
+        "release_date": release.get("date") or "",
+        "coming_soon": bool(release.get("coming_soon")),
+        "metacritic": (raw.get("metacritic") or {}).get("score"),
+        "is_free": bool(raw.get("is_free")),
+    }
 
 
 def _details(data: object, appid: int) -> dict:

@@ -23,6 +23,7 @@ def build_site(
     today: date,
     min_cut: int,
     source: str,
+    details: dict[int, dict],
     notice: str | None = None,
 ) -> Path:
     counts = Counter(r.verdict for r in reports)
@@ -42,6 +43,7 @@ def build_site(
                 "regular": r.regular,
                 "current_price": r.current_price,
                 "current_cut": r.current_cut,
+                "details": details.get(r.appid) or None,
             }
             for r in reports
         ],

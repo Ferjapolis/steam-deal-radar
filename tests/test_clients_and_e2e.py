@@ -40,6 +40,8 @@ def make_router(calendar, calls):
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         url = request.url
+        if url.host == "store.steampowered.com":
+            return httpx.Response(200, json={url.params["appids"]: {"success": False}})
         if url.host == "api.steampowered.com":
             return httpx.Response(200, json={"response": {"items": [
                 {"appid": 100, "priority": 1, "date_added": 1700000000},
@@ -166,8 +168,12 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
             return httpx.Response(200, json={"response": {"items": [{"appid": 100}, {"appid": 200}]}})
         assert url.host == "store.steampowered.com"
         assert url.params["cc"] == "AR"
-        if url.params["filters"] == "basic":
-            return httpx.Response(200, json={url.params["appids"]: {"success": True, "data": {"name": f"Juego {url.params['appids']}"}}})
+        if url.params["filters"].startswith("basic"):
+            return httpx.Response(200, json={url.params["appids"]: {"success": True, "data": {
+                "name": f"Juego {url.params['appids']}",
+                "short_description": "Un &quot;clásico&quot;",
+                "genres": [{"description": "Acción"}],
+            }}})
         price = {"currency": "USD", "initial": 1000, "final": 250, "discount_percent": 75}
         return httpx.Response(200, json={
             "100": {"success": True, "data": {"price_overview": price}},
@@ -205,3 +211,5 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     data = json.loads((served[0] / "data.json").read_text(encoding="utf-8"))
     assert data["summary"] == {"COMPRAR": 1, "SIN DATOS": 1} and data["notice"]
     assert data["games"][0]["title"] == "Juego 100"
+    details = data["games"][0]["details"]
+    assert details["description"] == 'Un "clásico"' and details["genres"] == ["Acción"]

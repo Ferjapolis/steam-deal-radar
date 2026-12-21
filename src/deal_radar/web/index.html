@@ -19,10 +19,17 @@
   button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; text-align: left; }
   button[aria-pressed="true"] { border-color: var(--text); }
   button b { display: block; font-size: 1.4rem; }
-  input { width: 100%; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  input, select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; }
+  .filters input { flex: 1 1 240px; }
+  .cover { width: 184px; aspect-ratio: 460 / 215; object-fit: cover; border-radius: 6px; align-self: flex-start; }
+  .chip { display: inline-block; font-size: .75rem; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; margin: 4px 4px 0 0; }
+  details { margin-top: 6px; font-size: .85rem; }
+  summary { cursor: pointer; color: var(--muted); }
+  @media (max-width: 600px) { .cover { width: 100%; } }
   ul { list-style: none; padding: 0; }
   li { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; }
-  li > div:first-child { flex: 1 1 320px; }
+  li .info { flex: 1 1 320px; }
   li a { color: inherit; font-weight: 600; text-decoration: none; }
   li a:hover { text-decoration: underline; }
   .price { text-align: right; margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -37,7 +44,11 @@
   <p class="muted" id="meta">Cargando…</p>
   <p class="muted" id="notice" hidden></p>
   <div id="summary"></div>
-  <input id="search" type="search" placeholder="Buscar juego…" aria-label="Buscar juego">
+  <div class="filters">
+    <input id="search" type="search" placeholder="Buscar juego…" aria-label="Buscar juego">
+    <select id="genre" aria-label="Género"><option value="">Todos los géneros</option></select>
+    <select id="category" aria-label="Categoría"><option value="">Todas las categorías</option></select>
+  </div>
   <ul id="games"></ul>
 </main>
 <script>
@@ -55,21 +66,55 @@
     return box;
   }
 
+  function extra(details) {
+    const box = el("div");
+    for (const genre of details.genres) box.append(el("span", genre, "chip"));
+    const facts = [
+      details.developers.join(", "),
+      details.coming_soon ? `Sin lanzar (${details.release_date})` : details.release_date,
+      details.metacritic ? `Metacritic ${details.metacritic}` : "",
+      details.is_free ? "Gratis" : "",
+    ].filter(Boolean);
+    box.append(el("div", facts.join(" · "), "muted"));
+    const more = el("details");
+    more.append(el("summary", "Descripción y categorías"), el("p", details.description), el("div", details.categories.join(" · "), "muted"));
+    box.append(more);
+    return box;
+  }
+
   function row(game) {
-    const item = el("li"), info = el("div");
+    const item = el("li"), info = el("div", "", "info");
+    if (game.details?.image?.startsWith("https://")) {
+      const cover = el("img", "", "cover");
+      Object.assign(cover, { src: game.details.image, alt: "", loading: "lazy" });
+      cover.onerror = () => cover.remove();
+      item.append(cover);
+    }
     const link = el("a", game.title);
     link.href = `https://store.steampowered.com/app/${game.appid}/`;
     link.target = "_blank";
     link.rel = "noopener";
     info.append(el("span", game.verdict, `tag ${game.verdict}`), link, el("div", game.reason, "muted"));
+    if (game.details) info.append(extra(game.details));
     item.append(info, price(game));
     return item;
   }
 
   function renderList() {
     const query = $("search").value.trim().toLowerCase();
-    const games = data.games.filter((g) => (!filter || g.verdict === filter) && g.title.toLowerCase().includes(query));
+    const genre = $("genre").value, category = $("category").value;
+    const games = data.games.filter((g) =>
+      (!filter || g.verdict === filter) &&
+      g.title.toLowerCase().includes(query) &&
+      (!genre || g.details?.genres.includes(genre)) &&
+      (!category || g.details?.categories.includes(category)));
     $("games").replaceChildren(...(games.length ? games.map(row) : [el("li", "No hay juegos para mostrar.")]));
+  }
+
+  function fillSelect(id, field) {
+    const values = [...new Set(data.games.flatMap((g) => g.details?.[field] ?? []))].sort((a, b) => a.localeCompare(b, "es"));
+    $(id).append(...values.map((v) => new Option(v, v)));
+    $(id).onchange = renderList;
   }
 
   function renderSummary() {
@@ -91,6 +136,8 @@
       $("notice").textContent = data.notice ?? "";
       $("notice").hidden = !data.notice;
       $("search").oninput = renderList;
+      fillSelect("genre", "genres");
+      fillSelect("category", "categories");
       renderSummary();
       renderList();
     })

@@ -53,6 +53,10 @@ uv run deal-radar sync --full         # re-baja todo el historial
 | **POCOS DATOS** | Juego nuevo o con menos de 2 estacionales en su historial. |
 | **SIN DATOS** | IsThereAnyDeal no lo tiene. |
 
+## Fichas de los juegos
+
+`sync` guarda además la ficha de cada juego desde la tienda de Steam (portada, descripción, géneros, categorías, desarrollador, lanzamiento y Metacritic) en la tabla `game_details`. Se pide una sola vez por juego (los que no salieron todavía, en cada `sync`). La web las muestra y permite filtrar por género y categoría.
+
 ## Web
 
 `uv run deal-radar web` genera `reports/web/data.json` + `index.html` y los sirve solo en tu máquina (Ctrl+C para salir). Acepta `--min-cut`, `--lookback`, `--port` y `--no-open`. Los datos se calculan al arrancar: después de un `sync`, volvé a correrlo.

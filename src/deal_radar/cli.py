@@ -14,7 +14,7 @@ from .db import Store, snapshot_key
 from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
-from .steam import WishlistUnavailable, fetch_prices, fetch_title, fetch_wishlist
+from .steam import WishlistUnavailable, fetch_details, fetch_prices, fetch_wishlist
 from .web import build_site, serve
 
 console = Console()
@@ -40,6 +40,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
 
             if not settings.itad_api_key:
                 _sync_store_prices(store, http, settings.country)
+                _sync_details(store, http, settings.country)
                 return 0
 
             itad = ItadClient(settings.itad_api_key, http)
@@ -68,6 +69,8 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         )
         if missing:
             console.print(f"[yellow]{missing} juego(s) no se encontraron en IsThereAnyDeal.[/]")
+        with make_client() as http:
+            _sync_details(store, http, settings.country)
         return 0
     finally:
         store.close()
@@ -77,22 +80,36 @@ def _sync_store_prices(store: Store, http: httpx.Client, country: str) -> None:
     """Fuente provisional sin ITAD: guarda una foto del precio actual de la tienda."""
     console.print("[yellow]Sin ITAD_API_KEY: guardo el precio actual de la tienda de Steam.[/]")
     games = store.wishlist_games()
-    with console.status("Consultando precios...") as status:
+    with console.status("Consultando precios..."):
         prices = fetch_prices(http, [g.appid for g in games], country)
         for appid, point in prices.items():
             store.insert_history(snapshot_key(appid), [point])
-
-        untitled = [g.appid for g in games if not g.title]
-        for i, appid in enumerate(untitled, 1):
-            status.update(f"Nombre {i}/{len(untitled)}")
-            try:
-                title = fetch_title(http, appid, country)
-            except httpx.HTTPStatusError:
-                console.print("[yellow]Steam limitó las consultas; los nombres que faltan se piden en el próximo sync.[/]")
-                break
-            if title:
-                store.save_title(appid, title)
     console.print(f"Precios guardados: [bold]{len(prices)}[/] de {len(games)} juegos.")
+
+
+def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
+    """Baja la ficha (portada, descripción, géneros...) de los juegos que no la tienen.
+    Las de juegos sin lanzar se vuelven a pedir porque todavía cambian."""
+    known = store.details()
+    pending = [
+        g for g in store.wishlist_games() if g.appid not in known or known[g.appid].get("coming_soon")
+    ]
+    if not pending:
+        return
+    saved = 0
+    with console.status("Bajando fichas...") as status:
+        for i, game in enumerate(pending, 1):
+            status.update(f"Ficha {i}/{len(pending)}")
+            try:
+                details = fetch_details(http, game.appid, country)
+            except httpx.HTTPError:
+                console.print("[yellow]Steam cortó las consultas; las fichas que faltan se piden en el próximo sync.[/]")
+                break
+            store.save_details(game.appid, details)
+            saved += 1
+            if not game.title and details.get("name"):
+                store.save_title(game.appid, details["name"])
+    console.print(f"Fichas actualizadas: [bold]{saved}[/] de {len(pending)}.")
 
 
 def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:
@@ -156,9 +173,16 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         return 1
     today = _today(args)
     snapshots = not settings.itad_api_key
+    reports = _build_reports(settings, args, today)
+    store = Store(settings.db_path)
+    try:
+        details = store.details()
+    finally:
+        store.close()
     out_dir = build_site(
-        _build_reports(settings, args, today),
+        reports,
         Path("reports") / "web",
+        details=details,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",
