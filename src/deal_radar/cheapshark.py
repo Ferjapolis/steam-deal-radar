@@ -22,13 +22,18 @@ def fetch_stores(client: httpx.Client) -> dict[str, str]:
 
 def lookup_game(client: httpx.Client, appid: int) -> str | None:
     """gameID de CheapShark para un appid de Steam; None si no lo conoce."""
-    data = request_json(client, "GET", f"{API}/games", params={"steamAppID": appid})
+    try:
+        data = request_json(client, "GET", f"{API}/games", params={"steamAppID": appid}, max_retries=2)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 404:  # juego que CheapShark no conoce
+            return None
+        raise
     return str(data[0]["gameID"]) if data else None
 
 
 def fetch_game(client: httpx.Client, game_id: str, stores: dict[str, str]) -> dict:
     """Mínimo histórico y mejores ofertas actuales (una por tienda, la más barata primero)."""
-    data = request_json(client, "GET", f"{API}/games", params={"id": game_id})
+    data = request_json(client, "GET", f"{API}/games", params={"id": game_id}, max_retries=2)
     cheapest = data.get("cheapestPriceEver") or {}
     deals = []
     for d in data.get("deals") or []:

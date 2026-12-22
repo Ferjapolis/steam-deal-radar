@@ -18,6 +18,7 @@ from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .db import Store, snapshot_key
+from . import http as http_mod
 from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
@@ -219,6 +220,10 @@ def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
 
 REVIEWS_MAX_AGE = timedelta(days=7)
 DEALS_MAX_AGE = timedelta(hours=20)
+# CheapShark bloquea por exceso de consultas: se pide de a una por segundo y con tope por
+# sync; los que faltan o están más viejos van primero, así la lista se completa en varios días.
+CHEAPSHARK_CALLS_PER_SYNC = 300
+CHEAPSHARK_PAUSE = 1.0
 
 
 def _sync_external(store: Store, http: httpx.Client, country: str, now: datetime) -> None:
@@ -242,20 +247,35 @@ def _sync_external(store: Store, http: httpx.Client, country: str, now: datetime
     pending = [a for a in appids if a not in known or now - known[a][1] >= DEALS_MAX_AGE]
     if not pending:
         return
-    saved = 0
+    pending.sort(key=lambda a: known[a][1] if a in known else datetime.min)
+    saved, calls = 0, 0
     try:
         stores = fetch_stores(http)
+        calls += 1
         with console.status("Consultando CheapShark...") as status:
-            for i, appid in enumerate(pending, 1):
-                status.update(f"CheapShark {i}/{len(pending)}")
-                # el gameID no cambia: se reutiliza el guardado
-                game_id = known[appid][0].get("game_id") if appid in known else lookup_game(http, appid)
-                data = fetch_game(http, game_id, stores) if game_id else {}
+            for appid in pending:
+                game_id = known[appid][0].get("game_id") if appid in known else None  # el gameID no cambia
+                if calls + (1 if game_id else 2) > CHEAPSHARK_CALLS_PER_SYNC:
+                    break
+                status.update(f"CheapShark {saved}/{len(pending)}")
+                if game_id is None and appid not in known:
+                    http_mod._sleep(CHEAPSHARK_PAUSE)
+                    game_id = lookup_game(http, appid)
+                    calls += 1
+                data = {}
+                if game_id:
+                    http_mod._sleep(CHEAPSHARK_PAUSE)
+                    data = fetch_game(http, game_id, stores)
+                    calls += 1
                 store.save_external(appid, "cheapshark", data, now)
                 saved += 1
     except httpx.HTTPError:
-        console.print("[yellow]CheapShark cortó las consultas; el resto se pide en el próximo sync.[/]")
-    console.print(f"Precios de otras tiendas: [bold]{saved}[/] de {len(pending)} juegos.")
+        console.print("[yellow]CheapShark cortó las consultas (límite de uso); el resto se pide en el próximo sync.[/]")
+    left = len(pending) - saved
+    console.print(
+        f"Precios de otras tiendas: [bold]{saved}[/] de {len(pending)} juegos"
+        + (f" ({left} pendientes para el próximo sync)." if left else ".")
+    )
 
 
 def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:

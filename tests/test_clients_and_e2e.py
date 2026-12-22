@@ -396,3 +396,34 @@ def test_settings_without_family_file_uses_steam_id(tmp_path, monkeypatch):
     env.write_text("STEAM_ID64=76561190000000009\nFAMILY_PATH=" + str(tmp_path / "no.toml") + "\n")
     settings = Settings.from_env(env)
     assert [(m.name, m.steamid) for m in settings.members()] == [("Yo", "76561190000000009")]
+
+
+def test_cheapshark_unknown_game_is_not_an_error():
+    from deal_radar.cheapshark import lookup_game
+
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(404, json=[])))
+    assert lookup_game(client, 730) is None
+
+
+def test_cheapshark_sync_is_capped_and_resumes(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "CHEAPSHARK_CALLS_PER_SYNC", 1 + 2 * 3)  # /stores + 3 juegos nuevos
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        if request.url.path.endswith("/stores"):
+            return httpx.Response(200, json=[])
+        if "steamAppID" in request.url.params:
+            return httpx.Response(200, json=[{"gameID": request.url.params["steamAppID"]}])
+        return httpx.Response(200, json={"cheapestPriceEver": {}, "deals": []})
+
+    store = Store(tmp_path / "x.duckdb")
+    store.replace_wishlist([WishlistItem(a, None, None) for a in range(1, 6)])
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(cli.http_mod, "_sleep", lambda s: None)
+    monkeypatch.setattr(cli, "fetch_reviews", lambda *a: {})
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 1))
+    assert len(store.external("cheapshark")) == 3
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 1))  # los 2 que faltan
+    assert len(store.external("cheapshark")) == 5
+    store.close()
