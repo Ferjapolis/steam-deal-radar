@@ -42,6 +42,8 @@ def make_router(calendar, calls):
         url = request.url
         if url.host == "store.steampowered.com":
             return httpx.Response(200, json={url.params["appids"]: {"success": False}})
+        if url.path.endswith("GetItems/v1/"):
+            return httpx.Response(200, json={"response": {"store_items": []}})
         if url.host == "api.steampowered.com":
             return httpx.Response(200, json={"response": {"items": [
                 {"appid": 100, "priority": 1, "date_added": 1700000000},
@@ -164,6 +166,8 @@ def test_snapshots_buy_without_historical_low_and_expire(calendar):
 def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     def handler(request: httpx.Request) -> httpx.Response:
         url = request.url
+        if url.path.endswith("GetItems/v1/"):
+            return httpx.Response(200, json={"response": {"store_items": []}})
         if url.host == "api.steampowered.com":
             return httpx.Response(200, json={"response": {"items": [{"appid": 100}, {"appid": 200}]}})
         assert url.host == "store.steampowered.com"
@@ -213,3 +217,114 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     assert data["games"][0]["title"] == "Juego 100"
     details = data["games"][0]["details"]
     assert details["description"] == 'Un "clásico"' and details["genres"] == ["Acción"]
+
+
+# --- grupo familiar -----------------------------------------------------------
+
+from deal_radar.config import Settings, load_members
+from deal_radar.family import build_family, saga_key
+from deal_radar.models import AppInfo
+
+
+def test_saga_key_groups_sequels_and_subtitles():
+    assert saga_key("Portal 2") == saga_key("Portal: Still Alive") == saga_key("PORTAL™") == "portal"
+    assert saga_key("Dark Souls III") == saga_key("Dark Souls: Remastered") == "dark souls"
+    assert saga_key("Cat Cafe Manager") != saga_key("Cult of the Lamb")
+
+
+def test_build_family_scores_wishlist_against_owned_sagas():
+    members = {"1": "Fer", "2": "Ana"}
+    family = build_family(
+        members=members,
+        wishlists={"1": {20}, "2": {20, 30}},
+        libraries={"1": {10: ("Portal", 600), 30: ("Solo", 0)}, "2": {10: ("Portal", 1200)}},
+        infos={20: AppInfo("Portal 2", franchise="Portal")},
+        titles={30: "Solo"},
+    )
+    portal2 = family.games[20]
+    assert portal2.wanted_by == ["Ana", "Fer"] and portal2.owned_by == []
+    assert portal2.saga == "Portal" and portal2.saga_owned == ["Portal"]
+    assert portal2.saga_hours == 30.0
+    assert portal2.score == 3 * 2 + 1 + 2
+    assert family.games[30].owned_by == ["Fer"] and family.games[30].score == 3  # lo quiere Ana; sin saga
+    [saga] = family.sagas
+    assert saga.name == "Portal" and saga.players == {"Ana": 20.0, "Fer": 10.0}
+    assert saga.wishlist == [(20, "Portal 2")]
+
+
+def test_load_members_validates(tmp_path):
+    ok = tmp_path / "family.toml"
+    ok.write_text('[[member]]\nname = "Ana"\nsteamid = "76561190000000002"\n', encoding="utf-8")
+    assert [m.name for m in load_members(ok)] == ["Ana"]
+    bad = tmp_path / "bad.toml"
+    bad.write_text('[[member]]\nname = "Ana"\nsteamid = "123"\n', encoding="utf-8")
+    with pytest.raises(SystemExit):
+        load_members(bad)
+
+
+def test_family_sync_and_web(tmp_path, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = request.url
+        if url.host == "store.steampowered.com":
+            return httpx.Response(200, json={url.params["appids"]: {"success": False}})
+        path = url.path
+        if path.endswith("GetWishlist/v1/"):
+            items = {"76561190000000001": [{"appid": 20}], "76561190000000002": [{"appid": 20}, {"appid": 30}]}
+            return httpx.Response(200, json={"response": {"items": items[url.params["steamid"]]}})
+        if path.endswith("GetOwnedGames/v1/"):
+            assert url.params["key"] == "clave"
+            if url.params["steamid"].endswith("2"):  # perfil con la biblioteca oculta
+                return httpx.Response(200, json={"response": {}})
+            return httpx.Response(200, json={"response": {"games": [
+                {"appid": 10, "name": "Portal", "playtime_forever": 300},
+            ]}})
+        assert path.endswith("GetItems/v1/")
+        ids = [i["appid"] for i in json.loads(url.params["input_json"])["ids"]]
+        names = {10: ("Portal", None), 20: ("Portal 2", "Portal"), 30: ("Otro", None)}
+        return httpx.Response(200, json={"response": {"store_items": [
+            {"appid": a, "name": names[a][0], "success": 1,
+             "basic_info": {"franchises": [{"name": names[a][1]}] if names[a][1] else []}}
+            for a in ids if a in names
+        ]}})
+
+    transport = httpx.MockTransport(handler)
+    monkeypatch.setattr(cli, "make_client", lambda: httpx.Client(transport=transport))
+    monkeypatch.setattr(cli, "console", Console(width=250, force_terminal=False))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "family.toml").write_text(
+        '[[member]]\nname = "Fer"\nsteamid = "76561190000000001"\n'
+        '[[member]]\nname = "Ana"\nsteamid = "76561190000000002"\n',
+        encoding="utf-8",
+    )
+    env = tmp_path / ".env"
+    env.write_text(
+        "ITAD_API_KEY=\nSTEAM_API_KEY=clave\nCOUNTRY=AR\n"
+        f"FAMILY_PATH={tmp_path / 'family.toml'}\nDB_PATH={tmp_path / 'radar.duckdb'}\n"
+        f"CALENDAR_PATH={ROOT / 'data' / 'sales_calendar.csv'}\n"
+    )
+    for key in ("ITAD_API_KEY", "STEAM_ID64", "STEAM_API_KEY", "COUNTRY", "DB_PATH", "CALENDAR_PATH", "FAMILY_PATH"):
+        monkeypatch.delenv(key, raising=False)
+
+    assert cli.main(["--env", str(env), "sync"]) == 0
+    store = Store(tmp_path / "radar.duckdb")
+    assert sorted(g.appid for g in store.wishlist_games()) == [20, 30]  # wishlist conjunta
+    assert set(store.member_libraries()) == {"76561190000000001"}  # la de Ana está oculta
+    assert store.app_infos()[20].franchise == "Portal"
+    store.close()
+
+    served = []
+    monkeypatch.setattr(cli, "serve", lambda directory, port, open_browser: served.append(directory))
+    assert cli.main(["--env", str(env), "web", "--no-open"]) == 0
+    data = json.loads((served[0] / "data.json").read_text(encoding="utf-8"))
+    assert data["family"]["members"] == ["Ana", "Fer"] and data["family"]["has_library"]
+    game = next(g for g in data["games"] if g["appid"] == 20)["family"]
+    assert game["wanted_by"] == ["Ana", "Fer"] and game["saga"] == "Portal" and game["saga_owned"] == ["Portal"]
+
+
+def test_settings_without_family_file_uses_steam_id(tmp_path, monkeypatch):
+    for key in ("STEAM_ID64", "FAMILY_PATH"):
+        monkeypatch.delenv(key, raising=False)
+    env = tmp_path / ".env"
+    env.write_text("STEAM_ID64=76561190000000009\nFAMILY_PATH=" + str(tmp_path / "no.toml") + "\n")
+    settings = Settings.from_env(env)
+    assert [(m.name, m.steamid) for m in settings.members()] == [("Yo", "76561190000000009")]

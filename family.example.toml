@@ -1,0 +1,11 @@
+# Copiá este archivo a family.toml (no se sube a git) y completá a los integrantes.
+# El SteamID64 son 17 dígitos (https://steamid.io). Wishlist y "Detalles del juego"
+# de cada perfil tienen que estar en Público.
+
+[[member]]
+name = "Fer"
+steamid = "76561190000000001"
+
+[[member]]
+name = "Ana"
+steamid = "76561190000000002"

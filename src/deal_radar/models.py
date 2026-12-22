@@ -43,3 +43,17 @@ class SaleEvent:
     @property
     def is_estimated(self) -> bool:
         return self.status != "confirmed"
+
+
+@dataclass(frozen=True)
+class OwnedGame:
+    appid: int
+    name: str | None
+    playtime_minutes: int
+
+
+@dataclass(frozen=True)
+class AppInfo:
+    name: str | None
+    franchise: str | None = None
+    developer: str | None = None

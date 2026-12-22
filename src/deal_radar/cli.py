@@ -10,11 +10,19 @@ from rich.console import Console
 from .analysis import GameReport, analyze_game, sort_reports
 from .calendar import load_calendar, upcoming
 from .config import Settings
+from .family import FamilyInsights, build_family
 from .db import Store, snapshot_key
 from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
-from .steam import WishlistUnavailable, fetch_details, fetch_prices, fetch_wishlist
+from .steam import (
+    WishlistUnavailable,
+    fetch_app_info,
+    fetch_details,
+    fetch_owned_games,
+    fetch_prices,
+    fetch_wishlist,
+)
 from .web import build_site, serve
 
 console = Console()
@@ -30,13 +38,8 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
     store = Store(settings.db_path)
     try:
         with make_client() as http:
-            try:
-                wishlist = fetch_wishlist(http, settings.steam_id64)
-            except WishlistUnavailable as exc:
-                console.print(f"[red]{exc}[/]")
+            if not _sync_family(store, http, settings):
                 return 1
-            store.replace_wishlist(wishlist)
-            console.print(f"Wishlist: [bold]{len(wishlist)}[/] juegos.")
 
             if not settings.itad_api_key:
                 _sync_store_prices(store, http, settings.country)
@@ -74,6 +77,65 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         return 0
     finally:
         store.close()
+
+
+def _sync_family(store: Store, http: httpx.Client, settings: Settings) -> bool:
+    """Wishlist y biblioteca de cada integrante; la wishlist conjunta es la que se analiza."""
+    members = settings.members()
+    store.sync_members([(m.steamid, m.name) for m in members])
+    for m in members:
+        try:
+            items = fetch_wishlist(http, m.steamid)
+        except WishlistUnavailable as exc:
+            console.print(f"[yellow]{m.name}: {exc} Se conserva lo guardado antes.[/]")
+            continue
+        store.replace_member_wishlist(m.steamid, items)
+        console.print(f"Wishlist de {m.name}: [bold]{len(items)}[/] juegos.")
+
+    wishlist = store.union_wishlist()
+    if not wishlist:
+        console.print("[red]Ninguna wishlist disponible: revisá la privacidad de los perfiles.[/]")
+        return False
+    store.replace_wishlist(wishlist)
+    if len(members) > 1:
+        console.print(f"Wishlist conjunta: [bold]{len(wishlist)}[/] juegos.")
+
+    if settings.steam_api_key:
+        for m in members:
+            try:
+                owned = fetch_owned_games(http, settings.steam_api_key, m.steamid)
+            except httpx.HTTPError as exc:
+                console.print(f"[yellow]{m.name}: no pude leer su biblioteca ({exc}).[/]")
+                continue
+            if owned is None:
+                console.print(f"[yellow]{m.name}: biblioteca oculta (Privacidad > Detalles del juego: Público).[/]")
+                continue
+            store.replace_member_library(m.steamid, owned)
+            console.print(f"Biblioteca de {m.name}: [bold]{len(owned)}[/] juegos.")
+    elif settings.family_path.exists():
+        console.print("[yellow]Sin STEAM_API_KEY: no sé qué juegos ya tienen; no habrá análisis de sagas.[/]")
+
+    _sync_app_info(store, http, settings.country, {i.appid for i in wishlist})
+    return True
+
+
+def _sync_app_info(store: Store, http: httpx.Client, country: str, wishlist: set[int]) -> None:
+    """Franquicia y nombre de lo que está en wishlists y bibliotecas (para detectar sagas)."""
+    wanted = set(wishlist)
+    for lib in store.member_libraries().values():
+        wanted |= set(lib)
+    known = store.app_infos()
+    pending = sorted(wanted - set(known))
+    if not pending:
+        return
+    try:
+        with console.status(f"Datos de {len(pending)} juegos..."):
+            infos = fetch_app_info(http, pending, country)
+    except httpx.HTTPError:
+        console.print("[yellow]Steam cortó las consultas; los datos de sagas faltantes se piden en el próximo sync.[/]")
+        return
+    for appid in pending:
+        store.save_app_info(appid, infos.get(appid))
 
 
 def _sync_store_prices(store: Store, http: httpx.Client, country: str) -> None:
@@ -168,6 +230,19 @@ def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _family_insights(store: Store) -> FamilyInsights | None:
+    members = store.members()
+    if not members:
+        return None
+    return build_family(
+        members=members,
+        wishlists=store.member_wishlists(),
+        libraries=store.member_libraries(),
+        infos=store.app_infos(),
+        titles=store.titles(),
+    )
+
+
 def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     if not _has_data(settings):
         return 1
@@ -177,12 +252,14 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     store = Store(settings.db_path)
     try:
         details = store.details()
+        family = _family_insights(store)
     finally:
         store.close()
     out_dir = build_site(
         reports,
         Path("reports") / "web",
         details=details,
+        family=family,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",

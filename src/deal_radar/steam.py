@@ -6,12 +6,17 @@ from html import unescape
 import httpx
 
 from .http import request_json
-from .models import PricePoint, WishlistItem
+import json
+
+from .models import AppInfo, OwnedGame, PricePoint, WishlistItem
 
 WISHLIST_URL = "https://api.steampowered.com/IWishlistService/GetWishlist/v1/"
 # Endpoint de la tienda, sin clave y sin documentación oficial.
 APPDETAILS_URL = "https://store.steampowered.com/api/appdetails"
 PRICE_BATCH = 100
+OWNED_URL = "https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/"
+BROWSE_URL = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/"
+INFO_BATCH = 50
 
 
 class WishlistUnavailable(RuntimeError):
@@ -106,3 +111,49 @@ def _details(data: object, appid: int) -> dict:
     entry = (data or {}).get(str(appid)) or {}
     details = entry.get("data") if entry.get("success") else None
     return details if isinstance(details, dict) else {}
+
+
+def fetch_owned_games(client: httpx.Client, api_key: str, steamid: str) -> list[OwnedGame] | None:
+    """Biblioteca de un usuario; None si su perfil no muestra los detalles de juego."""
+    data = request_json(
+        client,
+        "GET",
+        OWNED_URL,
+        params={
+            "key": api_key,
+            "steamid": steamid,
+            "include_appinfo": 1,
+            "include_played_free_games": 1,
+        },
+    )
+    games = (data.get("response") or {}).get("games")
+    if games is None:
+        return None
+    return [
+        OwnedGame(int(g["appid"]), g.get("name"), int(g.get("playtime_forever") or 0)) for g in games
+    ]
+
+
+def fetch_app_info(client: httpx.Client, appids: list[int], country: str) -> dict[int, AppInfo]:
+    """Nombre, franquicia y desarrollador (sin clave). Los appids que la tienda no conoce no aparecen."""
+    result: dict[int, AppInfo] = {}
+    for i in range(0, len(appids), INFO_BATCH):
+        batch = appids[i : i + INFO_BATCH]
+        payload = {
+            "ids": [{"appid": a} for a in batch],
+            "context": {"language": "spanish", "country_code": country},
+            "data_request": {"include_basic_info": True},
+        }
+        data = request_json(client, "GET", BROWSE_URL, params={"input_json": json.dumps(payload)})
+        for item in (data.get("response") or {}).get("store_items") or []:
+            if not item.get("name") or item.get("success") not in (1, None):
+                continue
+            basic = item.get("basic_info") or {}
+            franchises = basic.get("franchises") or []
+            developers = basic.get("developers") or []
+            result[int(item["appid"])] = AppInfo(
+                name=item["name"],
+                franchise=franchises[0].get("name") if franchises else None,
+                developer=developers[0].get("name") if developers else None,
+            )
+    return result

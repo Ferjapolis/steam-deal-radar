@@ -7,7 +7,7 @@ from pathlib import Path
 
 import duckdb
 
-from .models import ItadGame, PricePoint, WishlistItem
+from .models import AppInfo, ItadGame, OwnedGame, PricePoint, WishlistItem
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -29,6 +29,34 @@ CREATE TABLE IF NOT EXISTS price_history (
     cut      INTEGER   NOT NULL,
     currency VARCHAR   NOT NULL,
     PRIMARY KEY (itad_id, ts)
+);
+
+CREATE TABLE IF NOT EXISTS members (
+    steamid VARCHAR PRIMARY KEY,
+    name    VARCHAR NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS member_wishlist (
+    steamid       VARCHAR NOT NULL,
+    appid         INTEGER NOT NULL,
+    priority      INTEGER,
+    wishlisted_at TIMESTAMP,
+    PRIMARY KEY (steamid, appid)
+);
+
+CREATE TABLE IF NOT EXISTS member_library (
+    steamid          VARCHAR NOT NULL,
+    appid            INTEGER NOT NULL,
+    name             VARCHAR,
+    playtime_minutes INTEGER NOT NULL,
+    PRIMARY KEY (steamid, appid)
+);
+
+CREATE TABLE IF NOT EXISTS app_info (
+    appid     INTEGER PRIMARY KEY,
+    name      VARCHAR,
+    franchise VARCHAR,
+    developer VARCHAR
 );
 
 CREATE TABLE IF NOT EXISTS game_details (
@@ -80,6 +108,82 @@ class Store:
                 [item.appid, item.priority, item.added_at],
             )
         self.con.execute("COMMIT")
+
+    # --- grupo familiar -------------------------------------------------
+    def sync_members(self, members: list[tuple[str, str]]) -> None:
+        """Deja solo a estos integrantes (steamid, nombre) y borra los datos de los demás."""
+        ids = [m[0] for m in members]
+        self.con.execute("BEGIN")
+        for table in ("members", "member_wishlist", "member_library"):
+            self.con.execute(f"DELETE FROM {table} WHERE steamid NOT IN (SELECT unnest(?))", [ids])
+        for steamid, name in members:
+            self.con.execute(
+                "INSERT INTO members VALUES (?, ?) ON CONFLICT (steamid) DO UPDATE SET name = excluded.name",
+                [steamid, name],
+            )
+        self.con.execute("COMMIT")
+
+    def members(self) -> dict[str, str]:
+        return dict(self.con.execute("SELECT steamid, name FROM members ORDER BY name").fetchall())
+
+    def replace_member_wishlist(self, steamid: str, items: list[WishlistItem]) -> None:
+        self.con.execute("BEGIN")
+        self.con.execute("DELETE FROM member_wishlist WHERE steamid = ?", [steamid])
+        for item in items:
+            self.con.execute(
+                "INSERT OR REPLACE INTO member_wishlist VALUES (?, ?, ?, ?)",
+                [steamid, item.appid, item.priority, item.added_at],
+            )
+        self.con.execute("COMMIT")
+
+    def union_wishlist(self) -> list[WishlistItem]:
+        """Wishlist conjunta: mejor prioridad y fecha más antigua entre los integrantes."""
+        rows = self.con.execute(
+            """
+            SELECT appid, min(NULLIF(priority, 0)), min(wishlisted_at)
+            FROM member_wishlist GROUP BY appid ORDER BY appid
+            """
+        ).fetchall()
+        return [WishlistItem(*r) for r in rows]
+
+    def member_wishlists(self) -> dict[str, set[int]]:
+        result: dict[str, set[int]] = {}
+        for steamid, appid in self.con.execute("SELECT steamid, appid FROM member_wishlist").fetchall():
+            result.setdefault(steamid, set()).add(appid)
+        return result
+
+    def replace_member_library(self, steamid: str, games: list[OwnedGame]) -> None:
+        self.con.execute("BEGIN")
+        self.con.execute("DELETE FROM member_library WHERE steamid = ?", [steamid])
+        for g in games:
+            self.con.execute(
+                "INSERT OR REPLACE INTO member_library VALUES (?, ?, ?, ?)",
+                [steamid, g.appid, g.name, g.playtime_minutes],
+            )
+        self.con.execute("COMMIT")
+
+    def member_libraries(self) -> dict[str, dict[int, tuple[str | None, int]]]:
+        result: dict[str, dict[int, tuple[str | None, int]]] = {}
+        rows = self.con.execute("SELECT steamid, appid, name, playtime_minutes FROM member_library").fetchall()
+        for steamid, appid, name, minutes in rows:
+            result.setdefault(steamid, {})[appid] = (name, minutes)
+        return result
+
+    def app_infos(self) -> dict[int, AppInfo]:
+        rows = self.con.execute("SELECT appid, name, franchise, developer FROM app_info").fetchall()
+        return {r[0]: AppInfo(*r[1:]) for r in rows}
+
+    def save_app_info(self, appid: int, info: AppInfo | None) -> None:
+        """`None` = la tienda no lo conoce; se guarda vacío para no volver a pedirlo."""
+        info = info or AppInfo(None)
+        self.con.execute(
+            "INSERT OR REPLACE INTO app_info VALUES (?, ?, ?, ?)",
+            [appid, info.name, info.franchise, info.developer],
+        )
+
+    def titles(self) -> dict[int, str]:
+        rows = self.con.execute("SELECT appid, title FROM games WHERE title IS NOT NULL").fetchall()
+        return dict(rows)
 
     def appids_pending_lookup(self) -> list[int]:
         rows = self.con.execute(

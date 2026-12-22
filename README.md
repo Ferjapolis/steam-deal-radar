@@ -57,6 +57,19 @@ uv run deal-radar sync --full         # re-baja todo el historial
 
 `sync` guarda además la ficha de cada juego desde la tienda de Steam (portada, descripción, géneros, categorías, desarrollador, lanzamiento y Metacritic) en la tabla `game_details`. Se pide una sola vez por juego (los que no salieron todavía, en cada `sync`). La web las muestra y permite filtrar por género y categoría.
 
+## Grupo familiar
+
+Para cruzar lo que desea cada integrante con lo que el grupo ya tiene:
+
+1. Copiá `family.example.toml` a `family.toml` y completá un `[[member]]` por persona (nombre + SteamID64). Cada perfil debe tener la wishlist y *Detalles del juego* en Público.
+2. Sacá una clave gratuita en <https://steamcommunity.com/dev/apikey> y ponela en `.env` como `STEAM_API_KEY` (sirve para todos los integrantes).
+3. `uv run deal-radar sync` baja la wishlist y la biblioteca de cada uno; la wishlist conjunta es la que se analiza. Sin `family.toml` se usa solo `STEAM_ID64`.
+
+La web agrega, por juego, **quién lo desea**, **quién ya lo tiene** y **cuánto juega el grupo su saga**, un orden por *interés del grupo*, filtros por integrante y un panel de sagas ("ya juegan X, les faltan Y"). Si un perfil es privado se avisa y se conserva lo guardado antes.
+
+- **Interés** = 3 por cada integrante que lo desea + hasta 5 por juegos de su saga que el grupo ya tiene + 2 si suman ≥ 20 h en la saga (1 si ≥ 5 h).
+- **Saga** = la franquicia que declara Steam; si falta, el nombre sin número ni subtítulo (`Portal 2` y `Portal: Still Alive` → `portal`). Es una heurística: puede juntar de más o de menos.
+
 ## Web
 
 `uv run deal-radar web` genera `reports/web/data.json` + `index.html` y los sirve solo en tu máquina (Ctrl+C para salir). Acepta `--min-cut`, `--lookback`, `--port` y `--no-open`. Los datos se calculan al arrancar: después de un `sync`, volvé a correrlo.
