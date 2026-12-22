@@ -11,7 +11,7 @@ from deal_radar import cli
 from deal_radar.analysis import Verdict, analyze_game
 from deal_radar.db import Store, snapshot_key
 from deal_radar.itad import ItadClient, parse_ts
-from deal_radar.models import PricePoint
+from deal_radar.models import PricePoint, WishlistItem
 from deal_radar.steam import WishlistUnavailable, fetch_wishlist
 
 from conftest import ROOT, seasonal_pattern
@@ -32,6 +32,34 @@ def itad_history_payload(points):
     ]
 
 
+def external_response(request: httpx.Request) -> httpx.Response | None:
+    """Reseñas de Steam y CheapShark simuladas (juego 100 conocido, el resto no)."""
+    url = request.url
+    if url.path.endswith("GetItems/v1/") and "include_reviews" in url.params["input_json"]:
+        ids = [i["appid"] for i in json.loads(url.params["input_json"])["ids"]]
+        return httpx.Response(200, json={"response": {"store_items": [
+            {"appid": a, "success": 1, "reviews": {"summary_filtered": {
+                "review_count": 1000, "percent_positive": 80, "review_score_label": "Muy positivas"}}}
+            if a == 100 else {"appid": a, "success": 1, "reviews": {}}
+            for a in ids]}})
+    if url.host == "www.cheapshark.com":
+        if url.path.endswith("/stores"):
+            return httpx.Response(200, json=[
+                {"storeID": "1", "storeName": "Steam", "isActive": 1},
+                {"storeID": "7", "storeName": "GOG", "isActive": 1},
+                {"storeID": "9", "storeName": "Cerrada", "isActive": 0}])
+        if "steamAppID" in url.params:
+            return httpx.Response(200, json=[{"gameID": "555"}] if url.params["steamAppID"] == "100" else [])
+        assert url.params["id"] == "555"
+        return httpx.Response(200, json={
+            "cheapestPriceEver": {"price": "2.50", "date": 1700000000},
+            "deals": [
+                {"storeID": "1", "price": "4.00", "retailPrice": "10.00", "savings": "60.0", "dealID": "a"},
+                {"storeID": "7", "price": "3.00", "retailPrice": "10.00", "savings": "70.0", "dealID": "b"},
+                {"storeID": "9", "price": "1.00", "retailPrice": "10.00", "savings": "90.0", "dealID": "c"}]})
+    return None
+
+
 def make_router(calendar, calls):
     histories = {
         "id-fiel": seasonal_pattern(calendar, 30.0, 60, until=datetime(2026, 12, 1).date()),
@@ -40,6 +68,8 @@ def make_router(calendar, calls):
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
         url = request.url
+        if (extra := external_response(request)) is not None:
+            return extra
         if url.host == "store.steampowered.com":
             return httpx.Response(200, json={url.params["appids"]: {"success": False}})
         if url.path.endswith("GetItems/v1/"):
@@ -166,6 +196,8 @@ def test_snapshots_buy_without_historical_low_and_expire(calendar):
 def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     def handler(request: httpx.Request) -> httpx.Response:
         url = request.url
+        if (extra := external_response(request)) is not None:
+            return extra
         if url.path.endswith("GetItems/v1/"):
             return httpx.Response(200, json={"response": {"store_items": []}})
         if url.host == "api.steampowered.com":
@@ -218,6 +250,35 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     details = data["games"][0]["details"]
     assert details["description"] == 'Un "clásico"' and details["genres"] == ["Acción"]
 
+    game = data["games"][0]
+    assert game["reviews"] == {"label": "Muy positivas", "total": 1000, "percent": 80}
+    assert game["shops"]["lowest_ever"] == 2.5 and game["shops"]["best_other"]["store"] == "GOG"
+    assert game["shops"]["cheaper_than_steam"] is False  # hoy Steam cuesta US$2.50 < US$3.00
+    assert data["games"][1]["reviews"] is None and data["games"][1]["shops"] is None
+
+    # un segundo sync enseguida no vuelve a pedir reseñas (7 días) ni precios (20 h)
+    calls = []
+    inner = transport.handler
+    monkeypatch.setattr(transport, "handler", lambda r: (calls.append(r), inner(r))[1])
+    assert cli.main(["--env", str(env), "sync"]) == 0
+    assert not any("include_reviews" in r.url.params.get("input_json", "") for r in calls)
+    assert not any(r.url.host == "www.cheapshark.com" for r in calls)
+    assert any(r.url.host == "store.steampowered.com" for r in calls)  # el sync sí corrió
+
+
+def test_external_sources_survive_failures(tmp_path, monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "include_reviews" in request.url.params.get("input_json", "") or request.url.host == "www.cheapshark.com":
+            return httpx.Response(503)
+        return httpx.Response(200, json={})
+
+    store = Store(tmp_path / "x.duckdb")
+    store.replace_wishlist([WishlistItem(1, None, None)])
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 1))  # no debe levantar
+    assert store.external("reviews") == {} and store.external("cheapshark") == {}
+    store.close()
+
 
 # --- grupo familiar -----------------------------------------------------------
 
@@ -265,6 +326,8 @@ def test_load_members_validates(tmp_path):
 def test_family_sync_and_web(tmp_path, monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         url = request.url
+        if (extra := external_response(request)) is not None:
+            return extra
         if url.host == "store.steampowered.com":
             return httpx.Response(200, json={url.params["appids"]: {"success": False}})
         path = url.path
@@ -319,6 +382,11 @@ def test_family_sync_and_web(tmp_path, monkeypatch):
     assert data["family"]["members"] == ["Ana", "Fer"] and data["family"]["has_library"]
     game = next(g for g in data["games"] if g["appid"] == 20)["family"]
     assert game["wanted_by"] == ["Ana", "Fer"] and game["saga"] == "Portal" and game["saga_owned"] == ["Portal"]
+
+    history = data["history"]
+    assert history["wishlist"]["series"].keys() == {"Ana", "Fer"}
+    assert history["library"]["has"] and len(history["library"]["dates"]) == 1
+    assert len(history["run_dates"]) == 1 and "20" in history["prices"] or history["prices"] == {}
 
 
 def test_settings_without_family_file_uses_steam_id(tmp_path, monkeypatch):

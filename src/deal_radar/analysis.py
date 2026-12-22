@@ -66,6 +66,7 @@ class GameReport:
     current_cut: int = 0
     low_price: float | None = None
     low_date: date | None = None
+    low_source: str | None = None  # None = historial de Steam; "CheapShark" = mínimo en cualquier tienda
     seasonal_cuts: list[tuple[SaleEvent, int]] = field(default_factory=list)
     hit_rate: float | None = None
     typical_cut: int | None = None
@@ -147,8 +148,11 @@ def analyze_game(
     min_cut: int = 50,
     lookback: int = 6,
     snapshots: bool = False,
+    known_low: tuple[float, date | None] | None = None,
 ) -> GameReport:
-    """Con `snapshots=True`, `points` son fotos del precio y no un historial de cambios."""
+    """Con `snapshots=True`, `points` son fotos del precio y no un historial de cambios.
+    `known_low` = (precio, fecha) del mínimo histórico de una fuente externa (US$); solo
+    se usa con fotos, que por sí solas no permiten saber el mínimo."""
     report = GameReport(appid=appid, title=title, priority=priority)
     if not points:
         report.reason = (
@@ -169,6 +173,9 @@ def analyze_game(
     if snapshots:
         # Con fotos sueltas no se puede saber el mínimo ni cuántos días estuvo rebajado.
         report.days_discounted_365 = None
+        if known_low and current.currency == "USD":
+            report.low_price, report.low_date = known_low
+            report.low_source = "CheapShark"
     else:
         low = min(points, key=lambda p: (p.price, p.ts))
         report.low_price, report.low_date = low.price, low.ts.date()
@@ -228,7 +235,10 @@ def _decide(r: GameReport, *, min_cut: int, observations: int) -> None:
     if r.current_cut >= min_cut or at_low:
         bits = [f"−{r.current_cut}% ahora ({money(r.current_price)})"]
         if r.low_price is not None:
-            bits.append("en su mínimo histórico" if at_low else f"mínimo histórico {money(r.low_price)}")
+            where = " en cualquier tienda" if r.low_source else ""
+            bits.append(
+                f"en su mínimo histórico{where}" if at_low else f"mínimo histórico{where} {money(r.low_price)}"
+            )
         r.verdict, r.reason = Verdict.BUY, ", ".join(bits)
         return
 

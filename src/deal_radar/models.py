@@ -50,6 +50,8 @@ class OwnedGame:
     appid: int
     name: str | None
     playtime_minutes: int
+    playtime_2weeks: int = 0
+    last_played: datetime | None = None
 
 
 @dataclass(frozen=True)

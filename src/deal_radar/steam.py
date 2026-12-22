@@ -130,7 +130,16 @@ def fetch_owned_games(client: httpx.Client, api_key: str, steamid: str) -> list[
     if games is None:
         return None
     return [
-        OwnedGame(int(g["appid"]), g.get("name"), int(g.get("playtime_forever") or 0)) for g in games
+        OwnedGame(
+            int(g["appid"]),
+            g.get("name"),
+            int(g.get("playtime_forever") or 0),
+            int(g.get("playtime_2weeks") or 0),
+            datetime.fromtimestamp(g["rtime_last_played"], tz=timezone.utc).replace(tzinfo=None)
+            if g.get("rtime_last_played")
+            else None,
+        )
+        for g in games
     ]
 
 
@@ -156,4 +165,28 @@ def fetch_app_info(client: httpx.Client, appids: list[int], country: str) -> dic
                 franchise=franchises[0].get("name") if franchises else None,
                 developer=developers[0].get("name") if developers else None,
             )
+    return result
+
+
+def fetch_reviews(client: httpx.Client, appids: list[int], country: str) -> dict[int, dict]:
+    """Resumen de reseñas de la tienda (sin clave): etiqueta, total y % positivo.
+    Solo aparecen los juegos que tienen reseñas."""
+    result: dict[int, dict] = {}
+    for i in range(0, len(appids), INFO_BATCH):
+        batch = appids[i : i + INFO_BATCH]
+        payload = {
+            "ids": [{"appid": a} for a in batch],
+            "context": {"language": "spanish", "country_code": country},
+            "data_request": {"include_reviews": True},
+        }
+        data = request_json(client, "GET", BROWSE_URL, params={"input_json": json.dumps(payload)})
+        for item in (data.get("response") or {}).get("store_items") or []:
+            summary = (item.get("reviews") or {}).get("summary_filtered") or {}
+            if item.get("success") not in (1, None) or not summary.get("review_count"):
+                continue
+            result[int(item["appid"])] = {
+                "label": summary.get("review_score_label"),
+                "total": int(summary["review_count"]),
+                "percent": int(summary.get("percent_positive") or 0),
+            }
     return result

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import duckdb
@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS member_library (
     appid            INTEGER NOT NULL,
     name             VARCHAR,
     playtime_minutes INTEGER NOT NULL,
+    playtime_2weeks  INTEGER NOT NULL DEFAULT 0,
+    last_played      TIMESTAMP,
     PRIMARY KEY (steamid, appid)
 );
 
@@ -59,10 +61,38 @@ CREATE TABLE IF NOT EXISTS app_info (
     developer VARCHAR
 );
 
+CREATE TABLE IF NOT EXISTS sync_runs (
+    ts TIMESTAMP PRIMARY KEY
+);
+
+CREATE TABLE IF NOT EXISTS wishlist_events (
+    steamid VARCHAR   NOT NULL,
+    appid   INTEGER   NOT NULL,
+    kind    VARCHAR   NOT NULL,  -- 'added' | 'removed'
+    ts      TIMESTAMP NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS library_log (
+    steamid          VARCHAR   NOT NULL,
+    appid            INTEGER   NOT NULL,
+    ts               TIMESTAMP NOT NULL,
+    playtime_minutes INTEGER   NOT NULL,
+    baseline         BOOLEAN   NOT NULL,  -- visto en el primer sync del integrante: no se sabe cuándo se compró
+    PRIMARY KEY (steamid, appid, ts)
+);
+
 CREATE TABLE IF NOT EXISTS game_details (
     appid      INTEGER PRIMARY KEY,
     details    VARCHAR   NOT NULL,  -- JSON de la ficha de la tienda
     fetched_at TIMESTAMP NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS external_data (
+    appid      INTEGER   NOT NULL,
+    source     VARCHAR   NOT NULL,  -- 'reviews' | 'cheapshark'
+    data       VARCHAR   NOT NULL,  -- JSON
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (appid, source)
 );
 """
 
@@ -85,6 +115,23 @@ class Store:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.con = duckdb.connect(str(path))
         self.con.execute(SCHEMA)
+        self.con.execute("ALTER TABLE member_library ADD COLUMN IF NOT EXISTS playtime_2weeks INTEGER DEFAULT 0")
+        self.con.execute("ALTER TABLE member_library ADD COLUMN IF NOT EXISTS last_played TIMESTAMP")
+        # wishlists guardadas antes de registrar eventos: línea base con la fecha de Steam
+        self.con.execute(
+            """
+            INSERT INTO wishlist_events
+            SELECT steamid, appid, 'added', COALESCE(wishlisted_at, now()) FROM member_wishlist mw
+            WHERE NOT EXISTS (SELECT 1 FROM wishlist_events e WHERE e.steamid = mw.steamid)
+            """
+        )
+        # historias previas al registro de syncs: se toman de las fotos de precio
+        self.con.execute(
+            """
+            INSERT INTO sync_runs SELECT DISTINCT ts FROM price_history
+            WHERE itad_id LIKE 'steam:%' AND NOT EXISTS (SELECT 1 FROM sync_runs)
+            """
+        )
 
     def close(self) -> None:
         self.con.close()
@@ -126,8 +173,31 @@ class Store:
     def members(self) -> dict[str, str]:
         return dict(self.con.execute("SELECT steamid, name FROM members ORDER BY name").fetchall())
 
-    def replace_member_wishlist(self, steamid: str, items: list[WishlistItem]) -> None:
+    def begin_run(self, now: datetime) -> None:
+        self.con.execute("INSERT OR IGNORE INTO sync_runs VALUES (?)", [now])
+
+    def replace_member_wishlist(
+        self, steamid: str, items: list[WishlistItem], now: datetime | None = None
+    ) -> None:
+        now = now or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+        previous = {
+            r[0] for r in self.con.execute("SELECT appid FROM member_wishlist WHERE steamid = ?", [steamid]).fetchall()
+        }
+        has_events = self.con.execute(
+            "SELECT count(*) FROM wishlist_events WHERE steamid = ?", [steamid]
+        ).fetchone()[0]
+        current = {i.appid: i for i in items}
+        # Primera vez: línea base con la fecha en que Steam dice que se agregó cada juego.
+        added = set(current) if not has_events else set(current) - previous
+        removed = set() if not has_events else previous - set(current)
         self.con.execute("BEGIN")
+        for appid in added:
+            self.con.execute(
+                "INSERT INTO wishlist_events VALUES (?, ?, 'added', ?)",
+                [steamid, appid, current[appid].added_at or now],
+            )
+        for appid in removed:
+            self.con.execute("INSERT INTO wishlist_events VALUES (?, ?, 'removed', ?)", [steamid, appid, now])
         self.con.execute("DELETE FROM member_wishlist WHERE steamid = ?", [steamid])
         for item in items:
             self.con.execute(
@@ -152,13 +222,36 @@ class Store:
             result.setdefault(steamid, set()).add(appid)
         return result
 
-    def replace_member_library(self, steamid: str, games: list[OwnedGame]) -> None:
+    def replace_member_library(
+        self, steamid: str, games: list[OwnedGame], now: datetime | None = None
+    ) -> None:
+        now = now or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+        last = dict(
+            self.con.execute(
+                """
+                SELECT appid, arg_max(playtime_minutes, ts) FROM library_log
+                WHERE steamid = ? GROUP BY appid
+                """,
+                [steamid],
+            ).fetchall()
+        )
+        baseline = not last
         self.con.execute("BEGIN")
+        for g in games:
+            if last.get(g.appid) != g.playtime_minutes:
+                self.con.execute(
+                    "INSERT OR IGNORE INTO library_log VALUES (?, ?, ?, ?, ?)",
+                    [steamid, g.appid, now, g.playtime_minutes, baseline],
+                )
         self.con.execute("DELETE FROM member_library WHERE steamid = ?", [steamid])
         for g in games:
             self.con.execute(
-                "INSERT OR REPLACE INTO member_library VALUES (?, ?, ?, ?)",
-                [steamid, g.appid, g.name, g.playtime_minutes],
+                """
+                INSERT OR REPLACE INTO member_library
+                    (steamid, appid, name, playtime_minutes, playtime_2weeks, last_played)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                [steamid, g.appid, g.name, g.playtime_minutes, g.playtime_2weeks, g.last_played],
             )
         self.con.execute("COMMIT")
 
@@ -168,6 +261,36 @@ class Store:
         for steamid, appid, name, minutes in rows:
             result.setdefault(steamid, {})[appid] = (name, minutes)
         return result
+
+    def sync_run_days(self) -> list[date]:
+        return [r[0].date() for r in self.con.execute("SELECT ts FROM sync_runs ORDER BY ts").fetchall()]
+
+    def wishlist_events(self) -> list[tuple[str, int, str, datetime]]:
+        return self.con.execute("SELECT steamid, appid, kind, ts FROM wishlist_events").fetchall()
+
+    def library_log(self) -> list[tuple[str, int, datetime, int, bool]]:
+        return self.con.execute(
+            "SELECT steamid, appid, ts, playtime_minutes, baseline FROM library_log"
+        ).fetchall()
+
+    def price_series(self, appids: list[int], itad: bool) -> dict[int, list[PricePoint]]:
+        """Serie de cada juego: fotos de la tienda, o el historial de ITAD si se usa su clave."""
+        series: dict[int, list[PricePoint]] = {}
+        for appid in appids:
+            key = (
+                self.con.execute("SELECT itad_id FROM games WHERE appid = ?", [appid]).fetchone() or [None]
+            )[0] if itad else snapshot_key(appid)
+            if key:
+                series[appid] = self.history(key)
+        return series
+
+    def member_playtime(self) -> list[tuple[str, int, str | None, int, int, datetime | None]]:
+        return self.con.execute(
+            """
+            SELECT steamid, appid, name, playtime_minutes, COALESCE(playtime_2weeks, 0), last_played
+            FROM member_library
+            """
+        ).fetchall()
 
     def app_infos(self) -> dict[int, AppInfo]:
         rows = self.con.execute("SELECT appid, name, franchise, developer FROM app_info").fetchall()
@@ -209,6 +332,19 @@ class Store:
     def details(self) -> dict[int, dict]:
         rows = self.con.execute("SELECT appid, details FROM game_details").fetchall()
         return {appid: json.loads(raw) for appid, raw in rows}
+
+    def save_external(self, appid: int, source: str, data: dict, now: datetime | None = None) -> None:
+        now = now or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+        self.con.execute(
+            "INSERT OR REPLACE INTO external_data VALUES (?, ?, ?, ?)",
+            [appid, source, json.dumps(data, ensure_ascii=False), now],
+        )
+
+    def external(self, source: str) -> dict[int, tuple[dict, datetime]]:
+        rows = self.con.execute(
+            "SELECT appid, data, fetched_at FROM external_data WHERE source = ?", [source]
+        ).fetchall()
+        return {appid: (json.loads(raw), at) for appid, raw, at in rows}
 
     def wishlist_games(self) -> list[GameRow]:
         rows = self.con.execute(

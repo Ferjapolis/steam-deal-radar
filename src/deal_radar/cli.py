@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
@@ -11,6 +11,9 @@ from .analysis import GameReport, analyze_game, sort_reports
 from .calendar import load_calendar, upcoming
 from .config import Settings
 from .family import FamilyInsights, build_family
+from .history import build_history
+from .playtime import build_playtime
+from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .db import Store, snapshot_key
 from .http import make_client
 from .itad import ItadClient
@@ -21,6 +24,7 @@ from .steam import (
     fetch_details,
     fetch_owned_games,
     fetch_prices,
+    fetch_reviews,
     fetch_wishlist,
 )
 from .web import build_site, serve
@@ -28,30 +32,43 @@ from .web import build_site, serve
 console = Console()
 
 SNAPSHOT_NOTICE = (
-    "Fuente provisional (tienda de Steam): sin mínimo histórico, y las proyecciones "
-    "solo usan las estacionales en las que corriste sync."
+    "Fuente provisional (tienda de Steam): el mínimo histórico sale de CheapShark (cualquier tienda, "
+    "US$), y las proyecciones solo usan las estacionales en las que corriste sync."
 )
 
 
 def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
     settings.require_sync()
+    now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
     store = Store(settings.db_path)
     try:
+        store.begin_run(now)
         with make_client() as http:
-            if not _sync_family(store, http, settings):
+            if not _sync_family(store, http, settings, now):
                 return 1
 
             if not settings.itad_api_key:
                 _sync_store_prices(store, http, settings.country)
                 _sync_details(store, http, settings.country)
+                _sync_external(store, http, settings.country, now)
                 return 0
 
             itad = ItadClient(settings.itad_api_key, http)
             pending = store.appids_pending_lookup()
             if pending:
-                with console.status(f"Buscando {len(pending)} juegos en IsThereAnyDeal..."):
-                    for appid in pending:
-                        store.save_lookup(appid, itad.lookup_steam_app(appid))
+                try:
+                    with console.status(f"Buscando {len(pending)} juegos en IsThereAnyDeal..."):
+                        for appid in pending:
+                            store.save_lookup(appid, itad.lookup_steam_app(appid))
+                except httpx.HTTPStatusError as exc:
+                    if exc.response.status_code not in (401, 403):
+                        raise
+                    console.print(
+                        "[red]IsThereAnyDeal rechazó ITAD_API_KEY (error "
+                        f"{exc.response.status_code}). Si no tenés una clave de ITAD, dejala vacía; "
+                        "la clave de Steam va en STEAM_API_KEY.[/]"
+                    )
+                    return 1
 
             games = [g for g in store.wishlist_games() if g.itad_id]
             missing = len(store.wishlist_games()) - len(games)
@@ -74,12 +91,13 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             console.print(f"[yellow]{missing} juego(s) no se encontraron en IsThereAnyDeal.[/]")
         with make_client() as http:
             _sync_details(store, http, settings.country)
+            _sync_external(store, http, settings.country, now)
         return 0
     finally:
         store.close()
 
 
-def _sync_family(store: Store, http: httpx.Client, settings: Settings) -> bool:
+def _sync_family(store: Store, http: httpx.Client, settings: Settings, now: datetime) -> bool:
     """Wishlist y biblioteca de cada integrante; la wishlist conjunta es la que se analiza."""
     members = settings.members()
     store.sync_members([(m.steamid, m.name) for m in members])
@@ -89,7 +107,7 @@ def _sync_family(store: Store, http: httpx.Client, settings: Settings) -> bool:
         except WishlistUnavailable as exc:
             console.print(f"[yellow]{m.name}: {exc} Se conserva lo guardado antes.[/]")
             continue
-        store.replace_member_wishlist(m.steamid, items)
+        store.replace_member_wishlist(m.steamid, items, now)
         console.print(f"Wishlist de {m.name}: [bold]{len(items)}[/] juegos.")
 
     wishlist = store.union_wishlist()
@@ -110,7 +128,7 @@ def _sync_family(store: Store, http: httpx.Client, settings: Settings) -> bool:
             if owned is None:
                 console.print(f"[yellow]{m.name}: biblioteca oculta (Privacidad > Detalles del juego: Público).[/]")
                 continue
-            store.replace_member_library(m.steamid, owned)
+            store.replace_member_library(m.steamid, owned, now)
             console.print(f"Biblioteca de {m.name}: [bold]{len(owned)}[/] juegos.")
     elif settings.family_path.exists():
         console.print("[yellow]Sin STEAM_API_KEY: no sé qué juegos ya tienen; no habrá análisis de sagas.[/]")
@@ -174,11 +192,53 @@ def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
     console.print(f"Fichas actualizadas: [bold]{saved}[/] de {len(pending)}.")
 
 
+REVIEWS_MAX_AGE = timedelta(days=7)
+DEALS_MAX_AGE = timedelta(hours=20)
+
+
+def _sync_external(store: Store, http: httpx.Client, country: str, now: datetime) -> None:
+    """Datos de fuentes sin clave: reseñas de Steam (se renuevan cada 7 días) y
+    precios en otras tiendas de CheapShark (cada sync). Si una fuente falla se sigue sin ella."""
+    appids = [g.appid for g in store.wishlist_games()]
+    known = store.external("reviews")
+    pending = [a for a in appids if a not in known or now - known[a][1] >= REVIEWS_MAX_AGE]
+    if pending:
+        try:
+            with console.status(f"Bajando reseñas de {len(pending)} juegos..."):
+                found = fetch_reviews(http, pending, country)
+        except httpx.HTTPError:
+            console.print("[yellow]Steam cortó las consultas de reseñas; se piden en el próximo sync.[/]")
+        else:
+            for appid in pending:  # {} = sin reseñas todavía; se reintenta en 7 días
+                store.save_external(appid, "reviews", found.get(appid, {}), now)
+            console.print(f"Reseñas actualizadas: [bold]{len(found)}[/] con reseñas de {len(pending)} juegos.")
+
+    known = store.external("cheapshark")
+    pending = [a for a in appids if a not in known or now - known[a][1] >= DEALS_MAX_AGE]
+    if not pending:
+        return
+    saved = 0
+    try:
+        stores = fetch_stores(http)
+        with console.status("Consultando CheapShark...") as status:
+            for i, appid in enumerate(pending, 1):
+                status.update(f"CheapShark {i}/{len(pending)}")
+                # el gameID no cambia: se reutiliza el guardado
+                game_id = known[appid][0].get("game_id") if appid in known else lookup_game(http, appid)
+                data = fetch_game(http, game_id, stores) if game_id else {}
+                store.save_external(appid, "cheapshark", data, now)
+                saved += 1
+    except httpx.HTTPError:
+        console.print("[yellow]CheapShark cortó las consultas; el resto se pide en el próximo sync.[/]")
+    console.print(f"Precios de otras tiendas: [bold]{saved}[/] de {len(pending)} juegos.")
+
+
 def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:
     events = load_calendar(settings.calendar_path)
     snapshots = not settings.itad_api_key
     store = Store(settings.db_path)
     try:
+        lows = {a: _known_low(d) for a, (d, _) in store.external("cheapshark").items()}
         reports = []
         for game in store.wishlist_games():
             key = snapshot_key(game.appid) if snapshots else game.itad_id
@@ -194,12 +254,20 @@ def _build_reports(settings: Settings, args: argparse.Namespace, today: date) ->
                     min_cut=args.min_cut,
                     lookback=args.lookback,
                     snapshots=snapshots,
+                    known_low=lows.get(game.appid),
                 )
             )
     finally:
         store.close()
 
     return sort_reports(reports)
+
+
+def _known_low(shops: dict) -> tuple[float, date | None] | None:
+    if not shops.get("lowest_ever"):
+        return None
+    at = shops.get("lowest_ever_at")
+    return shops["lowest_ever"], datetime.fromtimestamp(int(at), tz=timezone.utc).date() if at else None
 
 
 def _has_data(settings: Settings) -> bool:
@@ -230,6 +298,31 @@ def cmd_report(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _history(store: Store, settings: Settings, reports: list[GameReport], today: date) -> dict:
+    members = store.members()
+    return build_history(
+        today=today,
+        run_days=store.sync_run_days(),
+        prices=store.price_series([r.appid for r in reports], itad=bool(settings.itad_api_key)),
+        titles={r.appid: r.title for r in reports},
+        members=members,
+        wishlist_events=store.wishlist_events(),
+        library_log=store.library_log(),
+        seasonal=[e for e in load_calendar(settings.calendar_path) if e.kind == "seasonal"],
+    )
+
+
+def _playtime(store: Store) -> dict:
+    return build_playtime(
+        members=store.members(),
+        rows=store.member_playtime(),
+        infos=store.app_infos(),
+        titles=store.titles(),
+        library_log=store.library_log(),
+        run_days=store.sync_run_days(),
+    )
+
+
 def _family_insights(store: Store) -> FamilyInsights | None:
     members = store.members()
     if not members:
@@ -252,14 +345,22 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     store = Store(settings.db_path)
     try:
         details = store.details()
+        reviews = {a: d for a, (d, _) in store.external("reviews").items()}
+        shops = {a: d for a, (d, _) in store.external("cheapshark").items()}
         family = _family_insights(store)
+        history = _history(store, settings, reports, today)
+        playtime = _playtime(store)
     finally:
         store.close()
     out_dir = build_site(
         reports,
         Path("reports") / "web",
         details=details,
+        reviews=reviews,
+        shops=shops,
         family=family,
+        history=history,
+        playtime=playtime,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",

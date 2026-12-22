@@ -115,3 +115,25 @@ def test_sort_puts_buy_first(calendar):
         points=seasonal_pattern(calendar, 30, 60, until=TODAY), events=calendar, today=TODAY,
     )
     assert [r.verdict for r in sort_reports([wait, buy])] == [Verdict.BUY, Verdict.WAIT]
+
+
+def test_snapshots_use_external_lowest_ever(calendar):
+    from deal_radar.models import PricePoint
+    now = datetime(2026, 12, 10, 12)
+    snap = lambda price: [PricePoint(ts=now, price=price, regular=20.0, cut=round(100 - price * 5))]
+    low = (6.0, date(2024, 12, 1))
+    kw = dict(appid=1, title="X", priority=None, events=calendar, today=TODAY, min_cut=50, snapshots=True)
+
+    # −30% (US$14): lejos del mínimo y del objetivo
+    far = analyze_game(points=snap(14.0), known_low=low, **kw)
+    assert far.verdict != Verdict.BUY and far.low_price == 6.0 and far.low_source == "CheapShark"
+    # −70% (US$6): iguala el mínimo
+    hit = analyze_game(points=snap(6.0), known_low=low, **kw)
+    assert hit.verdict == Verdict.BUY and "mínimo histórico en cualquier tienda" in hit.reason
+    # sin mínimo conocido y bajo el objetivo: no compra
+    assert analyze_game(points=snap(13.0), **kw).verdict != Verdict.BUY
+    # a menos de 2% del mínimo (US$6.10): compra; sin descuento, nunca
+    near = analyze_game(points=snap(6.1), known_low=low, **kw)
+    assert near.verdict == Verdict.BUY
+    full = [PricePoint(ts=now, price=5.0, regular=5.0, cut=0)]
+    assert analyze_game(points=full, known_low=(5.0, None), **kw).verdict != Verdict.BUY

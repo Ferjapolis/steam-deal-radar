@@ -9,6 +9,10 @@
   @media (prefers-color-scheme: dark) {
     :root { --bg: #12151a; --card: #1b2028; --text: #e6e9ee; --muted: #98a2b3; --line: #2c333f; --buy: #4ade80; --wait: #fbbf24; --hard: #f87171; --info: #7aa7ff; }
   }
+  :root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; }
+  @media (prefers-color-scheme: dark) {
+    :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; }
+  }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
   main { max-width: 900px; margin: 0 auto; }
@@ -36,11 +40,44 @@
   .chip { display: inline-block; font-size: .75rem; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; margin: 4px 4px 0 0; }
   .chip.want { border-color: var(--info); color: var(--info); }
   .chip.owned { border-color: var(--buy); color: var(--buy); }
+  .chip.warn { border-color: var(--hard); color: var(--hard); }
+  a.chip { text-decoration: none; font-weight: 400; }
   .chip.saga { border-color: var(--wait); color: var(--wait); }
   details { margin-top: 6px; font-size: .85rem; }
   summary { cursor: pointer; color: var(--muted); }
   #sagas { margin-top: 12px; }
   #sagas li { margin: 6px 0 0; padding: 8px 12px; }
+  nav { display: flex; gap: 8px; margin: 14px 0 0; }
+  nav button { padding: 6px 16px; }
+  .chart { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
+  .chart h3 { margin: 0; font-size: 1rem; }
+  .chart p { margin: 2px 0 6px; }
+  .plot svg { display: block; touch-action: pan-y; }
+  .grid { stroke: var(--line); stroke-width: 1; }
+  .axis { fill: var(--muted); font-size: 11px; }
+  .endlabel { fill: var(--text); font-size: 11px; font-weight: 600; }
+  .band { fill: var(--line); opacity: .55; }
+  .cross { stroke: var(--muted); stroke-width: 1; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; margin: 4px 0; }
+  .key { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: 6px; }
+  .tip { position: fixed; z-index: 10; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: .8rem; box-shadow: 0 4px 14px #0003; }
+  .tip div { white-space: nowrap; }
+  .tip strong { margin-right: 6px; }
+  table.t { border-collapse: collapse; font-size: .8rem; width: 100%; }
+  table.t th, table.t td { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  .scroll { max-height: 220px; overflow: auto; }
+  h4 { margin: 14px 0 4px; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .tile { flex: 1 1 150px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .tile b { display: block; font-size: 1.6rem; }
+  .bars { display: grid; grid-template-columns: minmax(120px, 240px) 1fr auto; gap: 6px 10px; align-items: center; font-size: .85rem; margin-top: 8px; }
+  .bars .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .track { display: flex; gap: 2px; height: 16px; }
+  .track span { display: block; height: 100%; border-radius: 0 4px 4px 0; min-width: 2px; }
+  .track span:first-child { border-radius: 0 4px 4px 0; }
+  .bars .val { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 14px; }
+  .delta { font-variant-numeric: tabular-nums; }
   @media (max-width: 600px) { .cover { width: 100%; } }
 </style>
 </head>
@@ -49,6 +86,12 @@
   <h1>Steam Deal Radar</h1>
   <p class="muted" id="meta">Cargando…</p>
   <p class="muted" id="notice" hidden></p>
+  <nav>
+    <button id="nav-games" aria-pressed="true">Juegos</button>
+    <button id="nav-history" aria-pressed="false">Historial</button>
+    <button id="nav-play" aria-pressed="false">Resumen de juego</button>
+  </nav>
+  <section id="view-games">
   <div id="summary"></div>
   <details id="sagas-box" hidden>
     <summary>Sagas que el grupo ya juega y todavía le faltan juegos</summary>
@@ -68,6 +111,23 @@
     <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los que ya tiene alguien</label>
   </div>
   <ul id="games"></ul>
+  </section>
+  <section id="view-play" hidden>
+    <div class="filters" id="play-filters" hidden>
+      <select id="play-member" aria-label="Integrante"><option value="">Todo el grupo</option></select>
+    </div>
+    <div id="play-body"></div>
+  </section>
+  <section id="view-history" hidden>
+    <div class="chart">
+      <h3>Qué cambió entre dos fechas</h3>
+      <p class="muted" id="compare-hint"></p>
+      <select id="compare-from" aria-label="Comparar desde"></select>
+      <div id="compare-body"></div>
+    </div>
+    <div id="charts"></div>
+    <div class="cols" id="lists"></div>
+  </section>
 </main>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -100,6 +160,33 @@
     return box;
   }
 
+  function market(game) {
+    const box = el("div");
+    const r = game.reviews;
+    if (r) {
+      const chip = el("span", `${r.label ?? "Reseñas"}: ${r.percent}% (${r.total.toLocaleString("es-AR")})`, "chip");
+      if (r.percent < 70 && r.total >= 50) chip.classList.add("warn");
+      box.append(chip);
+    }
+    const s = game.shops;
+    if (s) {
+      if (s.lowest_ever !== null) {
+        const when = s.lowest_ever_at ? new Date(s.lowest_ever_at * 1000).toLocaleDateString("es-AR", { month: "short", year: "numeric" }) : "";
+        const hit = game.current_price !== null && game.current_price <= s.lowest_ever + 0.005;
+        box.append(el("span", `Mínimo histórico US$${s.lowest_ever.toFixed(2)}${when ? ` (${when})` : ""}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip"));
+      }
+      if (s.cheaper_than_steam) {
+        const d = s.best_other;
+        const chip = el("a", `Más barato en ${d.store}: US$${d.price.toFixed(2)}`, "chip want");
+        chip.href = `https://www.cheapshark.com/redirect?dealID=${d.deal_id}`;
+        chip.target = "_blank";
+        chip.rel = "noopener";
+        box.append(chip);
+      }
+    }
+    return box;
+  }
+
   function familyChips(family) {
     const box = el("div");
     const several = data.family.members.length > 1;
@@ -127,8 +214,10 @@
     link.target = "_blank";
     link.rel = "noopener";
     info.append(el("span", game.verdict, `tag ${game.verdict}`), link, el("div", game.reason, "muted"));
+    if (game.reviews || game.shops) info.append(market(game));
     if (game.family) info.append(familyChips(game.family));
     if (game.details) info.append(extra(game.details));
+    info.append(priceHistory(game));
     item.append(info, price(game));
     return item;
   }
@@ -182,6 +271,392 @@
     }));
   }
 
+
+  // ---------- gráficos (SVG a mano: sin dependencias)
+  const SVGNS = "http://www.w3.org/2000/svg";
+  const svg = (tag, attrs = {}, parent) => {
+    const node = document.createElementNS(SVGNS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (parent) parent.append(node);
+    return node;
+  };
+  const SERIES = (i) => `var(--s${(i % 8) + 1})`;  // el color sigue a la persona, no a su posición en el filtro
+  const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  const fmtDate = (iso) => iso.split("-").reverse().join("/");
+  const pad = (n) => String(n).padStart(2, "0");
+  const fmtTick = (ms, spanDays) => {
+    const d = new Date(ms);
+    return spanDays > 300 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}`;
+  };
+  const usd = (v) => `US$${v.toFixed(2)}`;
+  const tip = el("div", "", "tip");
+  tip.hidden = true;
+  document.body.append(tip);
+  const redraws = new Set();
+
+  function niceTicks(max, count = 4) {
+    if (max <= 0) return [0, 1];
+    const raw = max / count, mag = 10 ** Math.floor(Math.log10(raw));
+    const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw);
+    const ticks = [];
+    for (let v = 0; v <= Math.ceil(max / step) * step + 1e-9; v += step) ticks.push(+v.toFixed(6));
+    return ticks;
+  }
+
+  function drawLine(host, { dates, series, fmt, step, bands }) {
+    if (!host.isConnected || !host.clientWidth) return;
+    host.replaceChildren();
+    const t = dates.map((d) => Date.parse(d));
+    const t0 = t[0], t1 = t[t.length - 1] > t0 ? t[t.length - 1] : t0 + 864e5;
+    const ticks = niceTicks(Math.max(0, ...series.flatMap((s) => s.values.filter((v) => v != null))));
+    const W = host.clientWidth, H = 220;
+    const m = { l: 14 + 6.5 * Math.max(...ticks.map((v) => fmt(v).length)), r: 58, t: 12, b: 26 };
+    const yMax = ticks[ticks.length - 1] || 1;
+    const x = (ms) => (t.length === 1 ? m.l + (W - m.l - m.r) / 2 : m.l + ((ms - t0) / (t1 - t0)) * (W - m.l - m.r));
+    const y = (v) => H - m.b - (v / yMax) * (H - m.t - m.b);
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img", "aria-label": series.map((s) => s.name).join(", ") });
+
+    for (const b of bands) {
+      const a = Math.max(Date.parse(b.start), t0), z = Math.min(Date.parse(b.end) + 864e5, t1);
+      if (z > a) svg("rect", { x: x(a), y: m.t, width: Math.max(x(z) - x(a), 2), height: H - m.t - m.b, class: "band" }, root);
+    }
+    for (const v of ticks) {
+      svg("line", { x1: m.l, x2: W - m.r, y1: y(v), y2: y(v), class: "grid" }, root);
+      svg("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end", class: "axis" }, root).textContent = fmt(v);
+    }
+    const span = (t1 - t0) / 864e5, n = t.length === 1 ? 1 : 5;
+    for (let i = 0; i < n; i++) {
+      const ms = n === 1 ? t0 : t0 + ((t1 - t0) * i) / (n - 1);
+      const anchor = n === 1 ? "middle" : i === 0 ? "start" : i === n - 1 ? "end" : "middle";
+      svg("text", { x: x(ms), y: H - 8, "text-anchor": anchor, class: "axis" }, root).textContent = fmtTick(ms, span);
+    }
+
+    const taken = [];
+    for (const s of series) {
+      const pts = s.values.map((v, i) => (v == null ? null : [x(t[i]), y(v)]));
+      let d = "", prev = null;
+      for (const p of pts) {
+        if (!p) { prev = null; continue; }
+        d += prev ? (step ? `H${p[0]}V${p[1]}` : `L${p[0]} ${p[1]}`) : `M${p[0]} ${p[1]}`;
+        prev = p;
+      }
+      svg("path", { d, fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, root);
+      const lastIndex = pts.map(Boolean).lastIndexOf(true);
+      if (lastIndex < 0) continue;
+      const [lx, ly] = pts[lastIndex];
+      svg("circle", { cx: lx, cy: ly, r: 4, fill: s.color, stroke: "var(--card)", "stroke-width": 2 }, root);
+      if (!taken.some((o) => Math.abs(o - ly) < 13)) {  // etiqueta final solo si no pisa a otra
+        taken.push(ly);
+        svg("text", { x: lx + 9, y: ly + 4, class: "endlabel" }, root).textContent = fmt(s.values[lastIndex]);
+      }
+    }
+
+    const cross = svg("line", { y1: m.t, y2: H - m.b, class: "cross", visibility: "hidden" }, root);
+    const dots = svg("g", {}, root);
+    const overlay = svg("rect", { x: m.l, y: 0, width: W - m.l - m.r, height: H, fill: "transparent" }, root);
+    overlay.onpointermove = (event) => {
+      const px = event.clientX - root.getBoundingClientRect().left;
+      let best = 0;
+      t.forEach((ms, i) => { if (Math.abs(x(ms) - px) < Math.abs(x(t[best]) - px)) best = i; });
+      cross.setAttribute("x1", x(t[best])); cross.setAttribute("x2", x(t[best])); cross.setAttribute("visibility", "visible");
+      dots.replaceChildren();
+      tip.replaceChildren(el("div", fmtDate(dates[best]), "muted"));
+      for (const s of series) {
+        if (s.values[best] == null) continue;
+        svg("circle", { cx: x(t[best]), cy: y(s.values[best]), r: 4, fill: s.color, stroke: "var(--card)", "stroke-width": 2 }, dots);
+        const row = el("div"), key = el("span", "", "key");
+        key.style.background = s.color;
+        row.append(key, el("strong", fmt(s.values[best])), el("span", s.extra?.[best] ? `${s.name} · ${s.extra[best]}` : s.name, "muted"));
+        tip.append(row);
+      }
+      for (const b of bands) if (dates[best] >= b.start && dates[best] <= b.end) tip.append(el("div", b.name + (b.estimated ? " (estimada)" : ""), "muted"));
+      tip.hidden = false;
+      tip.style.left = `${Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
+      tip.style.top = `${event.clientY + 14}px`;
+    };
+    overlay.onpointerleave = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dots.replaceChildren(); };
+    host.append(root);
+  }
+
+  /** Tarjeta con leyenda (≥ 2 series), gráfico y vista de tabla. `draw()` se llama cuando ya es visible. */
+  function chartCard({ title, note, dates, series, fmt = String, step = false, bands = [] }) {
+    const card = el("section", "", "chart");
+    card.append(el("h3", title));
+    if (note) card.append(el("p", note, "muted"));
+    if (series.length > 1) {
+      const legend = el("div", "", "legend");
+      for (const s of series) {
+        const item = el("span"), key = el("span", "", "key");
+        key.style.background = s.color;
+        item.append(key, s.name);
+        legend.append(item);
+      }
+      card.append(legend);
+    }
+    const host = el("div", "", "plot");
+    card.append(host);
+    if (dates.length < 2) card.append(el("p", "Con un solo punto no hay evolución todavía: corré sync en otro momento.", "muted"));
+    const more = el("details"), box = el("div", "", "scroll"), table = el("table", "", "t");
+    const head = el("tr");
+    head.append(el("th", "Fecha"), ...series.map((s) => el("th", s.name)));
+    table.append(head);
+    dates.forEach((d, i) => {
+      const row = el("tr");
+      row.append(el("td", fmtDate(d)), ...series.map((s) => el("td", s.values[i] == null ? "—" : fmt(s.values[i]))));
+      table.append(row);
+    });
+    box.append(table);
+    more.append(el("summary", "Ver como tabla"), box);
+    card.append(more);
+    const draw = () => drawLine(host, { dates, series, fmt, step, bands });
+    redraws.add({ host, draw });
+    return { card, draw };
+  }
+  addEventListener("resize", () => {
+    for (const r of redraws) r.host.isConnected ? r.draw() : redraws.delete(r);
+  });
+
+  // ---------- historial de precios de un juego
+  function priceHistory(game) {
+    const points = data.history?.prices[game.appid];
+    const box = el("details");
+    if (!points?.length) return box;
+    box.append(el("summary", "Historial de precios"));
+    box.addEventListener("toggle", () => {
+      if (!box.open || box.querySelector(".chart")) return;
+      const { card, draw } = chartCard({
+        title: "Precio en Steam",
+        note: "Las bandas son ofertas estacionales.",
+        dates: points.map((p) => p[0]),
+        series: [{ name: "Precio", color: "var(--s1)", values: points.map((p) => p[1]), extra: points.map((p) => (p[2] ? `−${p[2]}%` : "")) }],
+        fmt: (v) => usd(v), step: true, bands: data.history.events,
+      });
+      box.append(card);
+      draw();
+    });
+    return box;
+  }
+
+  // ---------- vista Historial
+  function section(title, nodes) {
+    const box = el("div");
+    if (!nodes.length) return null;
+    box.append(el("h4", `${title} (${nodes.length})`), ...nodes);
+    return box;
+  }
+
+  function renderCompare(day) {
+    const diff = data.history.compare[day], last = data.history.run_dates.at(-1);
+    const line = (text, className = "") => el("div", text, className);
+    const money = (c) => `${usd(c.from)}${c.cut_from ? ` (−${c.cut_from}%)` : ""} → ${usd(c.to)}${c.cut_to ? ` (−${c.cut_to}%)` : ""}`;
+    const parts = [
+      section("Precios que bajaron", diff.price_drops.map((c) => line(`${c.title}: ${money(c)}, ${c.pct}%`, "delta"))),
+      section("Precios que subieron", diff.price_rises.map((c) => line(`${c.title}: ${money(c)}, +${c.pct}%`, "delta"))),
+      section("Deseos nuevos", diff.wishlist_added.map((t) => line(t))),
+      section("Deseos que salieron de la lista", diff.wishlist_removed.map((t) => line(t))),
+      section("Compras detectadas", diff.acquired.map((a) => line(`${a.title} (${a.member})`))),
+      section("Horas jugadas", Object.entries(diff.hours).map(([who, h]) => line(`${who}: ${h > 0 ? "+" : ""}${h} h`))),
+    ].filter(Boolean);
+    $("compare-body").replaceChildren(...(parts.length ? parts : [el("p", `Sin cambios entre ${fmtDate(day)} y ${fmtDate(last)}.`, "muted")]));
+  }
+
+  function table(headers, rows) {
+    const t = el("table", "", "t"), head = el("tr");
+    head.append(...headers.map((h) => el("th", h)));
+    t.append(head);
+    for (const cells of rows) {
+      const row = el("tr");
+      row.append(...cells.map((c) => el("td", c)));
+      t.append(row);
+    }
+    return t;
+  }
+
+  let historyBuilt = false;
+  function buildHistory() {
+    const h = data.history;
+    if (historyBuilt || !h) return;
+    historyBuilt = true;
+    const members = Object.keys(h.wishlist.series);
+    const color = (name) => SERIES(members.indexOf(name));
+    const cards = [];
+
+    const wishSeries = members.map((n) => ({ name: n, color: color(n), values: h.wishlist.series[n] }));
+    if (members.length > 1) wishSeries.push({ name: "Grupo (sin repetidos)", color: "var(--muted)", values: h.wishlist.total });
+    cards.push(chartCard({
+      title: "Deseos acumulados", dates: h.wishlist.dates, series: wishSeries,
+      note: "Reconstruido con la fecha en que Steam dice que se agregó cada juego; no incluye los que se borraron antes del primer sync.",
+    }));
+    if (h.library.has) {
+      const lib = (field) => members.map((n) => ({ name: n, color: color(n), values: h.library.series[n][field] }));
+      cards.push(chartCard({ title: "Juegos en la biblioteca", dates: h.library.dates, series: lib("games"),
+        note: "Un punto por sync. Steam no informa la fecha de compra: una compra se nota en el primer sync que la ve." }));
+      cards.push(chartCard({ title: "Horas jugadas acumuladas", dates: h.library.dates, series: lib("hours"), fmt: (v) => `${v} h` }));
+    }
+    $("charts").replaceChildren(...cards.map((c) => c.card));
+    cards.forEach((c) => c.draw());
+
+    const runs = h.run_dates;
+    if (runs.length > 1) {
+      const select = $("compare-from");
+      select.replaceChildren(...runs.slice(0, -1).reverse().map((d) => new Option(`${fmtDate(d)} → ${fmtDate(runs.at(-1))}`, d)));
+      select.onchange = () => renderCompare(select.value);
+      $("compare-hint").textContent = "Compara el sync elegido con el último.";
+      renderCompare(select.value);
+    } else {
+      $("compare-from").hidden = true;
+      $("compare-hint").textContent = "Hace falta al menos dos syncs en días distintos.";
+    }
+
+    const lists = [];
+    if (h.conversions.length) {
+      const box = el("div", "", "chart");
+      box.append(el("h3", "Deseos que se convirtieron en compra"),
+        table(["Juego", "Quién", "Deseado", "Comprado", "Días"], h.conversions.map((c) => [c.title, c.member, fmtDate(c.wished_on), fmtDate(c.acquired_on), c.days])));
+      lists.push(box);
+    }
+    if (h.waiting.length) {
+      const box = el("div", "", "chart");
+      box.append(el("h3", "Los que más llevan esperando"),
+        table(["Juego", "Desde", "Días", "Quién"], h.waiting.map((w) => [w.title, fmtDate(w.since), w.days, w.wanted_by.join(", ")])));
+      lists.push(box);
+    }
+    $("lists").replaceChildren(...lists);
+  }
+
+
+  // ---------- Resumen de juego
+  const hoursOf = (g, member) => (member ? g.hours[member] ?? 0 : Object.values(g.hours).reduce((a, b) => a + b, 0));
+  const fmtH = (h) => `${(Math.round(h * 10) / 10).toLocaleString("es")} h`;
+
+  function barChart(rows, members, valueOf) {
+    // rows: [{title, by: {miembro: horas}}]; un segmento por integrante, ancho proporcional
+    const max = Math.max(...rows.map((r) => valueOf(r)), 1);
+    const grid = el("div", "", "bars");
+    for (const r of rows) {
+      const track = el("div", "", "track");
+      for (const [who, h] of Object.entries(r.by).sort((a, b) => b[1] - a[1])) {
+        const seg = el("span");
+        seg.style.width = `${(h / max) * 100}%`;
+        seg.style.background = SERIES(members.indexOf(who));
+        seg.title = `${who}: ${fmtH(h)}`;
+        track.append(seg);
+      }
+      const name = el("div", r.title, "name");
+      name.title = r.title;
+      grid.append(name, track, el("div", fmtH(valueOf(r)), "val"));
+    }
+    return grid;
+  }
+
+  function playCard(title, ...nodes) {
+    const card = el("section", "", "chart");
+    card.append(el("h3", title), ...nodes);
+    return card;
+  }
+
+  function buildPlaytime() {
+    const p = data.playtime, body = $("play-body");
+    if (!p?.has) {
+      body.replaceChildren(el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env, hacé públicos los 'Detalles del juego' y corré sync.", "muted"));
+      return;
+    }
+    const member = $("play-member").value, members = p.members;
+    const stats = member ? { [member]: p.per_member[member] } : p.per_member;
+    const sum = (field) => Object.values(stats).reduce((a, s) => a + s[field], 0);
+    const games = member ? p.games.filter((g) => g.hours[member]) : p.games;
+    const ownedHere = member ? p.per_member[member].games : p.owned_total;
+    const unplayed = member ? p.unplayed.filter((g) => g.owners.includes(member)) : p.unplayed;
+    const unplayedCount = member ? p.per_member[member].unplayed : p.unplayed_total;
+
+    const tiles = el("div", "", "tiles");
+    for (const [label, value] of [
+      ["Horas jugadas", fmtH(sum("hours"))],
+      ["Últimas 2 semanas", fmtH(sum("hours_2w"))],
+      [member ? "Juegos" : "Juegos distintos", ownedHere],
+      ["Sin jugar", `${unplayedCount} (${ownedHere ? Math.round((unplayedCount / ownedHere) * 100) : 0}%)`],
+    ]) {
+      const tile = el("div", "", "tile");
+      tile.append(el("b", value), label);
+      tiles.append(tile);
+    }
+
+    const legend = el("div", "", "legend");
+    for (const who of members.filter((n) => p.per_member[n].games)) {
+      const item = el("span"), key = el("span", "", "key");
+      key.style.background = SERIES(members.indexOf(who));
+      item.append(key, who);
+      legend.append(item);
+    }
+
+    const memberRows = members.map((who) => {
+      const s = p.per_member[who];
+      if (!s.games) return [who, "—", "biblioteca oculta", "—", "—", "—"];
+      return [who, s.games, fmtH(s.hours), `${s.unplayed}`, fmtH(s.hours_2w), s.last_played ? fmtDate(s.last_played) : "—"];
+    });
+
+    const top = games.map((g) => ({ title: g.title, by: member ? { [member]: g.hours[member] } : g.hours })).slice(0, 15);
+    const sortedTop = [...top].sort((a, b) => Object.values(b.by).reduce((x, y) => x + y, 0) - Object.values(a.by).reduce((x, y) => x + y, 0));
+    const total = (r) => Object.values(r.by).reduce((x, y) => x + y, 0);
+    const recent = p.games
+      .map((g) => ({ title: g.title, by: member ? (g.hours_2w[member] ? { [member]: g.hours_2w[member] } : {}) : g.hours_2w }))
+      .filter((r) => Object.keys(r.by).length)
+      .sort((a, b) => total(b) - total(a)).slice(0, 10);
+
+    const cards = [
+      playCard("Por integrante", table(["Integrante", "Juegos", "Horas", "Sin jugar", "2 semanas", "Último juego"], memberRows),
+        el("p", "«—» en el último juego: Steam no informa esa fecha para ese perfil.", "muted")),
+      playCard("Más jugados", ...(members.length > 1 && !member ? [legend] : []), barChart(sortedTop, members, total)),
+    ];
+    if (recent.length) cards.push(playCard("Jugando últimamente (2 semanas)", barChart(recent, members, total)));
+
+    const sagas = p.sagas.filter((s) => !member || s.players[member]);
+    if (sagas.length) {
+      cards.push(playCard("Sagas por horas", barChart(sagas.slice(0, 10).map((s) => ({ title: `${s.name} (${s.games.length})`, by: member ? { [member]: s.players[member] } : s.players })), members, total)));
+    }
+
+    const backlog = el("details");
+    backlog.append(
+      el("summary", `Ver los ${unplayed.length}${unplayedCount > unplayed.length ? ` primeros de ${unplayedCount}` : ""}`),
+      table(["Juego", "Quién lo tiene"], unplayed.map((g) => [g.title, g.owners.join(", ")])),
+    );
+    cards.push(playCard("Comprados sin jugar", el("p", "Con Family Sharing, alguien más del grupo puede estar jugándolo desde otra cuenta.", "muted"), backlog));
+
+    const days = Object.keys(p.period).reverse();
+    if (days.length) {
+      const box = el("div"), pick = el("select");
+      pick.setAttribute("aria-label", "Desde");
+      pick.append(...days.map((d) => new Option(`${fmtDate(d)} → ${fmtDate(p.run_dates.at(-1))}`, d)));
+      const render = () => {
+        const per = p.period[pick.value];
+        const who = Object.entries(per.per_member).filter(([n]) => !member || n === member);
+        const rows = per.top.map((g) => ({ title: g.title, by: member ? (g.by[member] ? { [member]: g.by[member] } : {}) : g.by })).filter((r) => Object.keys(r.by).length);
+        box.replaceChildren(
+          el("p", who.length ? who.map(([n, h]) => `${n}: ${fmtH(h)}`).join(" · ") : "Sin horas nuevas en ese período.", "muted"),
+          ...(rows.length ? [barChart(rows, members, total)] : []),
+        );
+      };
+      pick.onchange = render;
+      render();
+      cards.push(playCard("En un período", el("p", "Diferencia de horas entre un sync y el último.", "muted"), pick, box));
+    } else {
+      cards.push(playCard("En un período", el("p", "Hace falta otro sync (en otro día) para comparar períodos; los años anteriores no se pueden reconstruir.", "muted")));
+    }
+    body.replaceChildren(tiles, ...cards);
+  }
+
+  function showView(name) {
+    for (const view of ["games", "history", "play"]) {
+      $(`view-${view}`).hidden = name !== view;
+      $(`nav-${view}`).setAttribute("aria-pressed", name === view);
+    }
+    if (name === "history") { buildHistory(); redraws.forEach((r) => r.draw()); }
+    if (name === "play") buildPlaytime();
+  }
+  $("nav-games").onclick = () => showView("games");
+  $("nav-history").onclick = () => showView("history");
+  $("nav-play").onclick = () => showView("play");
+
   fetch("data.json", { cache: "no-store" })
     .then((response) => { if (!response.ok) throw new Error(response.status); return response.json(); })
     .then((json) => {
@@ -198,9 +673,16 @@
         $("sort").onchange = $("hide-owned").onchange = renderList;
         $("member").parentElement.querySelector("#member").hidden = data.family.members.length < 2;
       }
+      if (data.playtime?.has) {
+        $("play-filters").hidden = false;
+        $("play-member").append(...data.playtime.members.map((n) => new Option(n, n)));
+        $("play-member").onchange = buildPlaytime;
+      }
       renderSummary();
       renderSagas();
       renderList();
+      if (location.hash === "#historial") showView("history");
+      if (location.hash === "#resumen") showView("play");
     })
     .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
 </script>

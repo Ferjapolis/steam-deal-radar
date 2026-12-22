@@ -25,8 +25,12 @@ def build_site(
     min_cut: int,
     source: str,
     details: dict[int, dict],
+    reviews: dict[int, dict] | None = None,
+    shops: dict[int, dict] | None = None,
     notice: str | None = None,
     family: FamilyInsights | None = None,
+    history: dict | None = None,
+    playtime: dict | None = None,
 ) -> Path:
     counts = Counter(r.verdict for r in reports)
     data = {
@@ -36,6 +40,8 @@ def build_site(
         "notice": notice,
         "summary": {v: counts[v] for v in VERDICT_ORDER if counts[v]},
         "family": _family_json(family),
+        "history": history,
+        "playtime": playtime,
         "games": [
             {
                 "appid": r.appid,
@@ -47,6 +53,8 @@ def build_site(
                 "current_price": r.current_price,
                 "current_cut": r.current_cut,
                 "details": details.get(r.appid) or None,
+                "reviews": (reviews or {}).get(r.appid) or None,
+                "shops": _shops_json((shops or {}).get(r.appid), r.current_price),
                 "family": _game_family(family, r.appid),
             }
             for r in reports
@@ -56,6 +64,20 @@ def build_site(
     (out_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     shutil.copyfile(PAGE, out_dir / "index.html")
     return out_dir
+
+
+def _shops_json(shops: dict | None, steam_price: float | None) -> dict | None:
+    """Mínimo histórico (CheapShark) y la mejor oferta fuera de Steam, si hay una."""
+    if not shops or not shops.get("deals"):
+        return None
+    others = [d for d in shops["deals"] if not d["is_steam"]]
+    best = others[0] if others else None  # vienen ordenadas por precio
+    return {
+        "lowest_ever": shops.get("lowest_ever"),
+        "lowest_ever_at": shops.get("lowest_ever_at"),
+        "best_other": best,
+        "cheaper_than_steam": bool(best and steam_price is not None and best["price"] < steam_price - 0.005),
+    }
 
 
 def _family_json(family: FamilyInsights | None) -> dict | None:

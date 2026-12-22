@@ -27,7 +27,7 @@ cp .env.example .env    # y completá STEAM_ID64 (e ITAD_API_KEY si tenés una)
 
 El registro de aplicaciones nuevas en IsThereAnyDeal está suspendido (prevén reabrirlo en el primer trimestre de 2027). Si `ITAD_API_KEY` está vacía, `sync` guarda una foto del precio actual de la tienda de Steam (`store.steampowered.com/api/appdetails`, sin clave y sin documentación oficial) y `report` trabaja con esas fotos:
 
-- **COMPRAR** solo si el descuento actual alcanza `--min-cut`; no hay mínimo histórico.
+- **COMPRAR** si el descuento actual alcanza `--min-cut` **o** el precio está a ≤ 2% del mínimo histórico de CheapShark (el más barato en cualquier tienda, en US$; ver *Reseñas y otras tiendas*). Ese mínimo puede estar por debajo de lo que Steam llegó a cobrar en tu país, y como compara precios y no porcentajes, un juego con precio regional más alto que el de EE. UU. difícilmente lo iguale.
 - Una estacional cuenta para proyectar solo si corriste `sync` mientras estaba activa, y hacen falta dos.
 - Si la última foto tiene más de 2 días, el juego sale como **POCOS DATOS** hasta que vuelvas a correr `sync`.
 
@@ -57,6 +57,15 @@ uv run deal-radar sync --full         # re-baja todo el historial
 
 `sync` guarda además la ficha de cada juego desde la tienda de Steam (portada, descripción, géneros, categorías, desarrollador, lanzamiento y Metacritic) en la tabla `game_details`. Se pide una sola vez por juego (los que no salieron todavía, en cada `sync`). La web las muestra y permite filtrar por género y categoría.
 
+## Reseñas y otras tiendas
+
+`sync` suma dos fuentes sin clave (si fallan, el sync sigue sin ellas):
+
+- **Reseñas de Steam** (`IStoreBrowseService`): etiqueta, total y % positivo. Se renuevan cada 7 días.
+- **CheapShark**: **mínimo histórico** y precio en otras tiendas (GOG, Humble, etc.), siempre en US$. Se renuevan en cada `sync` (como mucho una vez cada 20 h).
+
+La web las muestra como chips en cada juego: reseñas (en rojo si son < 70% con ≥ 50 reseñas), mínimo histórico (verde si el precio de hoy lo iguala) y "Más barato en X" cuando otra tienda le gana a Steam. Sin clave de ITAD, el mínimo de CheapShark alimenta el veredicto COMPRAR (ver arriba); con clave se usa el historial de ITAD. Las reseñas son solo informativas.
+
 ## Grupo familiar
 
 Para cruzar lo que desea cada integrante con lo que el grupo ya tiene:
@@ -69,6 +78,18 @@ La web agrega, por juego, **quién lo desea**, **quién ya lo tiene** y **cuánt
 
 - **Interés** = 3 por cada integrante que lo desea + hasta 5 por juegos de su saga que el grupo ya tiene + 2 si suman ≥ 20 h en la saga (1 si ≥ 5 h).
 - **Saga** = la franquicia que declara Steam; si falta, el nombre sin número ni subtítulo (`Portal 2` y `Portal: Still Alive` → `portal`). Es una heurística: puede juntar de más o de menos.
+
+## Historial
+
+La pestaña **Historial** de la web muestra, con lo que cada `sync` fue guardando:
+
+- **Qué cambió entre dos fechas:** elegís un sync anterior y lo compara con el último (precios que bajaron o subieron, deseos nuevos o borrados, compras detectadas, horas jugadas).
+- **Deseos acumulados** por integrante y del grupo, reconstruidos con la fecha en que Steam dice que se agregó cada juego (no incluye los borrados antes del primer sync).
+- **Biblioteca y horas jugadas** por integrante, un punto por sync (hace falta `STEAM_API_KEY`).
+- **Deseos que se convirtieron en compra** y **los que más llevan esperando**.
+- En cada juego, **Historial de precios** con las ofertas estacionales marcadas.
+
+Cada `sync` suma un punto: cuanto más seguido lo corras, más útil es. Steam no informa cuándo se compró un juego, así que una compra se detecta en el primer sync que la ve.
 
 ## Web
 
