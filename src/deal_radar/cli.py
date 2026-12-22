@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from types import SimpleNamespace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -161,27 +162,45 @@ def _sync_app_info(store: Store, http: httpx.Client, country: str, wishlist: set
 def _sync_store_prices(store: Store, http: httpx.Client, country: str) -> None:
     """Fuente provisional sin ITAD: guarda una foto del precio actual de la tienda."""
     console.print("[yellow]Sin ITAD_API_KEY: guardo el precio actual de la tienda de Steam.[/]")
-    games = store.wishlist_games()
+    appids = _catalog_appids(store)
     with console.status("Consultando precios..."):
-        prices = fetch_prices(http, [g.appid for g in games], country)
+        prices = fetch_prices(http, appids, country)
         for appid, point in prices.items():
             store.insert_history(snapshot_key(appid), [point])
-    console.print(f"Precios guardados: [bold]{len(prices)}[/] de {len(games)} juegos.")
+    console.print(f"Precios guardados: [bold]{len(prices)}[/] de {len(appids)} juegos.")
+
+
+CATALOG_DETAILS_PER_SYNC = 150  # fichas de juegos que solo están en bibliotecas, por sync
+
+
+def _catalog_appids(store: Store) -> list[int]:
+    """El banco de juegos: wishlists (primero) y bibliotecas del grupo, sin repetir."""
+    appids = [g.appid for g in store.wishlist_games()]
+    seen = set(appids)
+    for lib in store.member_libraries().values():
+        for appid in sorted(lib):
+            if appid not in seen:
+                seen.add(appid)
+                appids.append(appid)
+    return appids
 
 
 def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
     """Baja la ficha (portada, descripción, géneros...) de los juegos que no la tienen.
     Las de juegos sin lanzar se vuelven a pedir porque todavía cambian."""
     known = store.details()
-    pending = [
-        g for g in store.wishlist_games() if g.appid not in known or known[g.appid].get("coming_soon")
-    ]
+    wishlist = store.wishlist_games()
+    pending = [g.appid for g in wishlist if g.appid not in known or known[g.appid].get("coming_soon")]
+    titled = {g.appid: g.title for g in wishlist}
+    rest = [a for a in _catalog_appids(store) if a not in titled and a not in known]
+    pending += rest[:CATALOG_DETAILS_PER_SYNC]  # la biblioteca se completa en varios syncs
     if not pending:
         return
     saved = 0
     with console.status("Bajando fichas...") as status:
-        for i, game in enumerate(pending, 1):
+        for i, appid in enumerate(pending, 1):
             status.update(f"Ficha {i}/{len(pending)}")
+            game = SimpleNamespace(appid=appid, title=titled.get(appid))
             try:
                 details = fetch_details(http, game.appid, country)
             except httpx.HTTPError:
@@ -191,7 +210,11 @@ def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
             saved += 1
             if not game.title and details.get("name"):
                 store.save_title(game.appid, details["name"])
-    console.print(f"Fichas actualizadas: [bold]{saved}[/] de {len(pending)}.")
+    left = len(rest) - CATALOG_DETAILS_PER_SYNC
+    console.print(
+        f"Fichas actualizadas: [bold]{saved}[/] de {len(pending)}"
+        + (f" ({left} juegos de bibliotecas pendientes para el próximo sync)." if left > 0 else ".")
+    )
 
 
 REVIEWS_MAX_AGE = timedelta(days=7)
@@ -362,6 +385,12 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         history = _history(store, settings, reports, today)
         playtime = _playtime(store)
         owned_hours = _owned_hours(store)
+        wished = {r.appid for r in reports}
+        library_prices = {} if not snapshots else {
+            appid: points[-1]
+            for appid, points in store.price_series([a for a in _catalog_appids(store) if a not in wished], itad=False).items()
+            if points
+        }
     finally:
         store.close()
     return build_site(
@@ -374,6 +403,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         history=history,
         playtime=playtime,
         owned_hours=owned_hours,
+        library_prices=library_prices,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",

@@ -151,3 +151,21 @@ def test_coverage_by_family_sharing():
     assert family.games[10].coverage == COVERED
     assert family.games[20].coverage == MULTIPLAYER
     assert family.games[30].coverage == COVERED  # Fer lo desea y Niko lo tiene; Niko ya no necesita comprarlo
+
+
+def test_library_entries_share_the_wishlist_card_shape():
+    from deal_radar.models import PricePoint
+    from deal_radar.web import _library_json
+
+    playtime = {"library": [
+        {"appid": 1, "title": "Portal", "owners": ["Fer"], "hours": {"Fer": 3.0}},
+        {"appid": 2, "title": "Sin ficha", "owners": ["Ana"], "hours": {}},
+    ]}
+    details = {1: {"name": "Portal", "genres": ["Puzzle"], "categories": ["Un jugador"], "image": "https://x/h.jpg"}}
+    prices = {2: PricePoint(ts=datetime(2026, 1, 1), price=5.0, regular=10.0, cut=50)}
+    out = _library_json(playtime, details, {}, {}, None, prices, [])
+    portal, bare = out
+    assert portal["details"]["genres"] == ["Puzzle"] and portal["family"]["owned_hours"] == {"Fer": 3.0}
+    assert portal["hours_total"] == 3.0 and not portal["wished"]
+    assert bare["details"] is None and bare["current_cut"] == 50 and bare["current_price"] == 5.0
+    assert "library" not in playtime  # no se duplica en el resumen de juego

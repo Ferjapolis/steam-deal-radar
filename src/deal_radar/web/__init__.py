@@ -33,6 +33,7 @@ def build_site(
     history: dict | None = None,
     playtime: dict | None = None,
     owned_hours: dict[int, dict[str, float]] | None = None,
+    library_prices: dict | None = None,
 ) -> Path:
     counts = Counter(r.verdict for r in reports)
     data = {
@@ -44,6 +45,7 @@ def build_site(
         "family": _family_json(family),
         "history": history,
         "playtime": playtime,
+        "library": _library_json(playtime, details, reviews or {}, shops or {}, family, library_prices or {}, reports),
         "games": [
             {
                 "appid": r.appid,
@@ -66,6 +68,42 @@ def build_site(
     (out_dir / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     shutil.copyfile(PAGE, out_dir / "index.html")
     return out_dir
+
+
+def _library_json(playtime, details, reviews, shops, family, prices, reports) -> list[dict]:
+    """El banco de juegos: cada juego de las bibliotecas con la misma forma que los de la wishlist,
+    así la web usa una sola tarjeta y cruza fichas, precios y quién lo desea."""
+    if not playtime:
+        return []
+    wished = {r.appid: r for r in reports}
+    out = []
+    for g in playtime.pop("library", []):
+        appid = g["appid"]
+        r = wished.get(appid)
+        point = prices.get(appid)
+        fam = _game_family(family, appid, g["hours"]) or {
+            "wanted_by": [], "owned_by": g["owners"], "coverage": None, "owned_hours": g["hours"],
+            "saga": None, "saga_owned": [], "saga_hours": 0, "score": 0,
+        }
+        fam["owned_by"], fam["owned_hours"] = g["owners"], g["hours"]
+        d = details.get(appid) or None
+        out.append({
+            "appid": appid,
+            "title": (d or {}).get("name") or g["title"],
+            "verdict": "BIBLIOTECA",
+            "reason": "",
+            "currency": r.currency if r else (point.currency if point else "USD"),
+            "regular": r.regular if r else (point.regular if point else None),
+            "current_price": r.current_price if r else (point.price if point else None),
+            "current_cut": r.current_cut if r else (point.cut if point else 0),
+            "details": d,
+            "reviews": reviews.get(appid) or None,
+            "shops": _shops_json(shops.get(appid), r.current_price if r else (point.price if point else None)),
+            "family": fam,
+            "hours_total": round(sum(g["hours"].values()), 1),
+            "wished": bool(fam["wanted_by"]),
+        })
+    return out
 
 
 def _shops_json(shops: dict | None, steam_price: float | None) -> dict | None:

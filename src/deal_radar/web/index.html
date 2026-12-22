@@ -129,11 +129,18 @@
     <div class="filters">
       <input id="lib-search" type="search" placeholder="Buscar en la biblioteca…" aria-label="Buscar en la biblioteca">
       <select id="lib-member" aria-label="Integrante"><option value="">Todo el grupo</option></select>
+      <select id="lib-genre" aria-label="Género"><option value="">Todos los géneros</option></select>
+      <select id="lib-category" aria-label="Categoría"><option value="">Todas las categorías</option></select>
       <select id="lib-sort" aria-label="Orden">
         <option value="title">Orden: nombre</option>
         <option value="hours">Orden: más horas</option>
+        <option value="price">Orden: precio hoy</option>
       </select>
+    </div>
+    <div class="filters">
       <label class="check"><input type="checkbox" id="lib-unplayed"> Solo sin jugar</label>
+      <label class="check"><input type="checkbox" id="lib-sale"> En oferta hoy</label>
+      <label class="check"><input type="checkbox" id="lib-wished"> También en deseos</label>
     </div>
     <p class="muted" id="lib-count"></p>
     <ul id="lib-list"></ul>
@@ -283,9 +290,11 @@
       return a;
     };
     const side = el("div", "", "side");
-    if (game.details?.image?.startsWith("https://")) {
+    const image = game.details?.image?.startsWith("https://") ? game.details.image
+      : game.verdict === "BIBLIOTECA" ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appid}/header.jpg` : null;
+    if (image) {
       const cover = el("img", "", "cover");
-      Object.assign(cover, { src: game.details.image, alt: "", loading: "lazy" });
+      Object.assign(cover, { src: image, alt: "", loading: "lazy" });
       cover.onerror = () => cover.remove();
       const wrap = external("", store);
       wrap.setAttribute("aria-label", `${game.title} en Steam`);
@@ -300,7 +309,7 @@
     const covered = game.family?.coverage === "covered";
     info.append(el("span", covered ? "CUBIERTO" : game.verdict, covered ? "tag" : `tag ${game.verdict}`), external(game.title, store));
     info.append(external("Ver en Steam ↗", store, "ext"), external("Abrir en la app", `steam://store/${game.appid}`, "ext"));
-    if (game.verdict !== "COMPRAR") info.append(el("div", game.reason, "muted"));  // en COMPRAR solo repetía el precio
+    if (game.verdict !== "COMPRAR" && game.reason) info.append(el("div", game.reason, "muted"));  // en COMPRAR solo repetía el precio
     if (game.reviews || game.shops) info.append(market(game));
     if (game.family) info.append(familyChips(game.family));
     if (game.details) info.append(extra(game.details));
@@ -843,42 +852,30 @@
   const LIB_PAGE = 100;
   let libShown = LIB_PAGE;
   function buildLibrary(reset = true) {
-    const p = data.playtime, list = $("lib-list");
-    if (!p?.has) {
+    const all = data.library ?? [], list = $("lib-list");
+    if (!all.length) {
       list.replaceChildren(el("li", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted"));
       $("lib-more").hidden = true;
       return;
     }
     if (reset) libShown = LIB_PAGE;
     const member = $("lib-member").value, q = $("lib-search").value.trim().toLowerCase();
-    const hoursOf = (g) => (member ? g.hours[member] ?? 0 : Object.values(g.hours).reduce((a, b) => a + b, 0));
-    let games = p.library.filter((g) => (!member || g.owners.includes(member))
+    const genre = $("lib-genre").value, category = $("lib-category").value;
+    const hoursOf = (g) => (member ? g.family.owned_hours[member] ?? 0 : g.hours_total);
+    let games = all.filter((g) => (!member || g.family.owned_by.includes(member))
       && (!q || g.title.toLowerCase().includes(q))
-      && (!$("lib-unplayed").checked || hoursOf(g) === 0));
-    if ($("lib-sort").value === "hours") games = [...games].sort((a, b) => hoursOf(b) - hoursOf(a) || a.title.localeCompare(b.title, "es"));
-    $("lib-count").textContent = `${games.length} juegos${member ? ` de ${member}` : ""} · ${fmtH(games.reduce((a, g) => a + hoursOf(g), 0))}`;
-    list.replaceChildren(...games.slice(0, libShown).map((g) => {
-      const item = el("li"), info = el("div", "", "info");
-      const store = `https://store.steampowered.com/app/${g.appid}/`;
-      const title = Object.assign(el("a", g.title), { href: store, target: "_blank", rel: "noopener" });
-      const chips = el("div", "", "chips");
-      for (const who of g.owners) {
-        if (member && who !== member) continue;
-        const chip = el("span", `${who}${g.hours[who] ? ` · ${fmtH(g.hours[who])}` : " · sin jugar"}`, "chip");
-        chip.style.borderLeft = `4px solid ${SERIES(p.members.indexOf(who))}`;
-        chips.append(chip);
-      }
-      info.append(title, chips);
-      const side = el("div", "", "side");
-      const cover = el("img", "", "cover");
-      Object.assign(cover, { src: `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg`, alt: "", loading: "lazy" });
-      cover.onerror = () => side.remove();
-      const link = Object.assign(el("a"), { href: store, target: "_blank", rel: "noopener" });
-      link.append(cover);
-      side.append(link);
-      item.append(side, info);
-      return item;
-    }));
+      && (!genre || g.details?.genres.includes(genre))
+      && (!category || g.details?.categories.includes(category))
+      && (!$("lib-unplayed").checked || hoursOf(g) === 0)
+      && (!$("lib-sale").checked || g.current_cut > 0)
+      && (!$("lib-wished").checked || g.wished));
+    const sort = $("lib-sort").value;
+    if (sort === "hours") games = [...games].sort((a, b) => hoursOf(b) - hoursOf(a) || a.title.localeCompare(b.title, "es"));
+    if (sort === "price") games = [...games].sort((a, b) => (b.current_price ?? -1) - (a.current_price ?? -1) || a.title.localeCompare(b.title, "es"));
+    const withInfo = games.filter((g) => g.details).length;
+    $("lib-count").textContent = `${games.length} juegos${member ? ` de ${member}` : ""} · ${fmtH(games.reduce((a, g) => a + hoursOf(g), 0))}`
+      + (withInfo < games.length ? ` · ${games.length - withInfo} sin ficha todavía (se completan con cada sync)` : "");
+    list.replaceChildren(...games.slice(0, libShown).map(row));
     $("lib-more").hidden = games.length <= libShown;
     $("lib-more").textContent = `Mostrar más (${games.length - libShown})`;
   }
@@ -923,7 +920,11 @@
       }
       if (data.playtime?.has) {
         $("lib-member").append(...data.playtime.members.map((n) => new Option(n, n)));
-        $("lib-search").oninput = $("lib-member").onchange = $("lib-sort").onchange = $("lib-unplayed").onchange = () => buildLibrary();
+        const fill = (id, values) => $(id).append(...[...new Set(values)].sort((a, b) => a.localeCompare(b, "es")).map((v) => new Option(v, v)));
+        fill("lib-genre", (data.library ?? []).flatMap((g) => g.details?.genres ?? []));
+        fill("lib-category", (data.library ?? []).flatMap((g) => g.details?.categories ?? []));
+        for (const id of ["lib-member", "lib-genre", "lib-category", "lib-sort", "lib-unplayed", "lib-sale", "lib-wished"]) $(id).onchange = () => buildLibrary();
+        $("lib-search").oninput = () => buildLibrary();
       }
       if (data.family) {
         $("wants-member").append(...data.family.members.map((n) => new Option(n, n)));
