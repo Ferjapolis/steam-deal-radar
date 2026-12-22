@@ -312,6 +312,15 @@ def _history(store: Store, settings: Settings, reports: list[GameReport], today:
     )
 
 
+def _owned_hours(store: Store) -> dict[int, dict[str, float]]:
+    """appid -> {integrante: horas} para los juegos que cada uno tiene en su biblioteca."""
+    names = store.members()
+    hours: dict[int, dict[str, float]] = {}
+    for steamid, appid, _, minutes, _, _ in store.member_playtime():
+        hours.setdefault(appid, {})[names.get(steamid, steamid)] = round(minutes / 60, 1)
+    return hours
+
+
 def _playtime(store: Store) -> dict:
     return build_playtime(
         members=store.members(),
@@ -350,6 +359,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         family = _family_insights(store)
         history = _history(store, settings, reports, today)
         playtime = _playtime(store)
+        owned_hours = _owned_hours(store)
     finally:
         store.close()
     out_dir = build_site(
@@ -361,6 +371,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         family=family,
         history=history,
         playtime=playtime,
+        owned_hours=owned_hours,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",

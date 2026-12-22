@@ -31,6 +31,7 @@ def build_site(
     family: FamilyInsights | None = None,
     history: dict | None = None,
     playtime: dict | None = None,
+    owned_hours: dict[int, dict[str, float]] | None = None,
 ) -> Path:
     counts = Counter(r.verdict for r in reports)
     data = {
@@ -55,7 +56,7 @@ def build_site(
                 "details": details.get(r.appid) or None,
                 "reviews": (reviews or {}).get(r.appid) or None,
                 "shops": _shops_json((shops or {}).get(r.appid), r.current_price),
-                "family": _game_family(family, r.appid),
+                "family": _game_family(family, r.appid, (owned_hours or {}).get(r.appid)),
             }
             for r in reports
         ],
@@ -100,13 +101,14 @@ def _family_json(family: FamilyInsights | None) -> dict | None:
     }
 
 
-def _game_family(family: FamilyInsights | None, appid: int) -> dict | None:
+def _game_family(family: FamilyInsights | None, appid: int, owned_hours: dict[str, float] | None = None) -> dict | None:
     game = family.games.get(appid) if family else None
     if game is None:
         return None
     return {
         "wanted_by": game.wanted_by,
         "owned_by": game.owned_by,
+        "owned_hours": owned_hours or {},  # horas de cada integrante que lo tiene
         "saga": game.saga,
         "saga_owned": game.saga_owned,
         "saga_hours": game.saga_hours,
