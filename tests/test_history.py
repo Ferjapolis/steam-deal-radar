@@ -103,3 +103,51 @@ def test_playtime_summary():
     assert saga["hours"] == 15.0 and saga["players"] == {"Fer": 10.0, "Ana": 5.0}
     # Ana no tiene registro previo: el período solo cuenta lo que jugó Fer
     assert out["period"]["2026-01-01"]["per_member"] == {"Fer": 1.7}
+
+
+def test_print_html_escapes_and_covers_sections():
+    from deal_radar.pdf import build_print_html
+
+    def game(title, verdict, cut, wanted, owned=()):
+        return {
+            "appid": 1, "title": title, "verdict": verdict, "current_price": 5.0, "regular": 10.0, "current_cut": cut,
+            "details": {"genres": ["Acción"], "categories": ["Un jugador"], "developers": ["Valve"]},
+            "family": {"wanted_by": wanted, "owned_by": list(owned), "owned_hours": {}, "saga": None, "score": 3},
+        }
+
+    data = {
+        "generated_on": "22/12/2026", "source": "tienda de Steam", "min_cut": 50,
+        "family": {"members": ["Ana", "Fer"]},
+        "games": [game("<script>x</script>", "COMPRAR", 50, ["Ana", "Fer"], ["Fer"]), game("Otro", "ESPERAR", 0, ["Ana"])],
+        "playtime": {"has": True, "members": ["Ana", "Fer"],
+                     "per_member": {"Ana": {"games": 2, "hours": 10.0, "unplayed": 1, "hours_2w": 1.0},
+                                    "Fer": {"games": 0, "hours": 0, "unplayed": 0, "hours_2w": 0}},
+                     "games": [{"title": "Portal", "hours": {"Ana": 10.0}}], "sagas": []},
+    }
+    html = build_print_html(data)
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert "Para comprar hoy" in html and "Lo que juegan" in html and "biblioteca oculta" in html
+    assert "Otro" not in html.split("Para comprar hoy")[1].split("Deseados por más")[0]  # solo lo que está en oferta
+
+
+def test_coverage_by_family_sharing():
+    from deal_radar.family import COVERED, MULTIPLAYER, NO_SHARING, build_family, coverage
+
+    single = ["Un jugador", "Pr\u00e9stamo\u00a0familiar", "Logros de Steam"]
+    assert coverage(single, ["Niko"]) == COVERED
+    assert coverage(single + ["Cooperativo en l\u00ednea"], ["Niko"]) == MULTIPLAYER
+    assert coverage(["Un jugador"], ["Niko"]) == NO_SHARING  # sin Pr\u00e9stamo familiar
+    assert coverage(single, []) is None and coverage(None, ["Niko"]) is None
+
+    members = {"1": "Fer", "2": "Niko"}
+    family = build_family(
+        members=members,
+        wishlists={"1": {10, 20, 30}, "2": {30}},
+        libraries={"2": {10: ("Solo", 60), 20: ("Coop", 60), 30: ("Compartido", 0)}},
+        infos={},
+        titles={10: "Solo", 20: "Coop", 30: "Compartido"},
+        details={10: {"categories": single}, 20: {"categories": single + ["Cooperativo"]}, 30: {"categories": single}},
+    )
+    assert family.games[10].coverage == COVERED
+    assert family.games[20].coverage == MULTIPLAYER
+    assert family.games[30].coverage == COVERED  # Fer lo desea y Niko lo tiene; Niko ya no necesita comprarlo

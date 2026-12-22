@@ -6,6 +6,10 @@ Puntaje de interés de un juego en la wishlist (simple y explícito):
   + hasta 5 por juegos de su saga que el grupo ya tiene (1 por juego)
   + 2 si el grupo suma ≥ 20 h en esa saga (1 si suma ≥ 5 h)
 
+Cobertura por Préstamo familiar: un deseo no hace falta comprarlo si otro integrante ya
+tiene el juego, el juego admite "Préstamo familiar" y no tiene modo multijugador (con
+multijugador se juega a la vez y cada uno necesita su copia).
+
 Una "saga" es la franquicia que declara Steam; si el juego no la trae se usa el
 nombre sin número ni subtítulo ("Portal 2" y "Portal: Still Alive" -> "portal").
 Es una heurística: puede juntar de más o de menos.
@@ -24,7 +28,26 @@ _EDITION = re.compile(
     r"\b(remastered|remake|definitive edition|complete edition|enhanced edition|"
     r"deluxe edition|anniversary edition|game of the year edition|goty|director'?s cut)\b"
 )
+_MULTIPLAYER = re.compile(r"multijugador|cooperativ|coop\.|jcj|pantalla partida|pantalla \(com\)partida")
+COVERED, MULTIPLAYER, NO_SHARING = "covered", "multiplayer", "no_sharing"
 _TRAILING_NUMBER = re.compile(r"(\s+(?:[ivx]{1,4}|\d{1,4}))+$")
+
+
+def _fold(text: str) -> str:
+    text = unicodedata.normalize("NFKD", text.replace("\u00a0", " "))
+    return text.encode("ascii", "ignore").decode().lower()
+
+
+def coverage(categories: list[str] | None, owned_by_others: list[str]) -> str | None:
+    """None = nadie más lo tiene (o faltan datos); si no, COVERED / MULTIPLAYER / NO_SHARING."""
+    if not owned_by_others or not categories:
+        return None
+    folded = [_fold(c) for c in categories]
+    if "prestamo familiar" not in folded:
+        return NO_SHARING
+    if any(_MULTIPLAYER.search(c) for c in folded):
+        return MULTIPLAYER
+    return COVERED
 
 
 def saga_key(name: str) -> str:
@@ -45,6 +68,7 @@ class FamilyGame:
     saga_owned: list[str] = field(default_factory=list)
     saga_hours: float = 0.0
     score: int = 0
+    coverage: str | None = None  # ver `coverage()`
 
 
 @dataclass
@@ -72,6 +96,7 @@ def build_family(
     libraries: dict[str, dict[int, tuple[str | None, int]]],  # steamid -> appid -> (nombre, minutos)
     infos: dict[int, AppInfo],
     titles: dict[int, str],
+    details: dict[int, dict] | None = None,
 ) -> FamilyInsights:
     def name_of(appid: int) -> str | None:
         info = infos.get(appid)
@@ -129,6 +154,11 @@ def build_family(
             3 * len(game.wanted_by)
             + min(len(owned), 5)
             + (2 if hours >= 20 else 1 if hours >= 5 else 0)
+        )
+        # solo importa si alguien que lo desea todavía no lo tiene
+        needers = [w for w in wanted_by if w not in game.owned_by]
+        game.coverage = coverage(
+            (details or {}).get(appid, {}).get("categories"), game.owned_by if needers else []
         )
         games[appid] = game
 

@@ -6,6 +6,7 @@ Cruza tu **wishlist de Steam** con el **historial de descuentos** de cada juego 
 uv run deal-radar sync      # baja wishlist + historial (incremental)
 uv run deal-radar report    # proyección por juego (+ CSV en reports/)
 uv run deal-radar web       # resumen en el navegador (http://127.0.0.1:9730)
+uv run deal-radar web --lan # ídem, visible desde otros dispositivos de la red
 uv run deal-radar calendar  # próximas ofertas estacionales
 ```
 
@@ -76,6 +77,7 @@ Para cruzar lo que desea cada integrante con lo que el grupo ya tiene:
 
 La web agrega, por juego, **quién lo desea**, **quién ya lo tiene** y **cuánto juega el grupo su saga**, un orden por *interés del grupo*, filtros por integrante y un panel de sagas ("ya juegan X, les faltan Y"). Si un perfil es privado se avisa y se conserva lo guardado antes.
 
+- **Cubierto por Préstamo familiar:** si alguien desea un juego que otro integrante ya tiene, el juego admite *Préstamo familiar* y **no** tiene modo multijugador (cooperativo, JcJ, pantalla compartida), no hace falta comprarlo: se marca como *cubierto*, no suma al costo de la lista y se lista aparte con lo que se ahorra. Con multijugador, o si no admite préstamo, se sigue sugiriendo otra copia. Quien presta no puede jugar a la vez que el prestatario.
 - **Interés** = 3 por cada integrante que lo desea + hasta 5 por juegos de su saga que el grupo ya tiene + 2 si suman ≥ 20 h en la saga (1 si ≥ 5 h).
 - **Saga** = la franquicia que declara Steam; si falta, el nombre sin número ni subtítulo (`Portal 2` y `Portal: Still Alive` → `portal`). Es una heurística: puede juntar de más o de menos.
 

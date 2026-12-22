@@ -126,6 +126,13 @@ def build_playtime(
         "members": names,
         "per_member": per_member,
         "games": played[:TOP_GAMES],
+        "library": sorted(
+            (
+                {"appid": g["appid"], "title": g["title"], "owners": sorted(g["owners"]), "hours": g["hours"]}
+                for g in games.values()
+            ),
+            key=lambda g: g["title"].lower(),
+        ),
         "unplayed": [{"appid": g["appid"], "title": g["title"], "owners": g["owners"]} for g in unplayed[:MAX_UNPLAYED]],
         "unplayed_total": len(unplayed),
         "sagas": top_sagas,

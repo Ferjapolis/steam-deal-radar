@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import socket
 import webbrowser
 from collections import Counter
 from datetime import date
@@ -108,6 +109,7 @@ def _game_family(family: FamilyInsights | None, appid: int, owned_hours: dict[st
     return {
         "wanted_by": game.wanted_by,
         "owned_by": game.owned_by,
+        "coverage": game.coverage,
         "owned_hours": owned_hours or {},  # horas de cada integrante que lo tiene
         "saga": game.saga,
         "saga_owned": game.saga_owned,
@@ -116,12 +118,33 @@ def _game_family(family: FamilyInsights | None, appid: int, owned_hours: dict[st
     }
 
 
-def serve(directory: Path, port: int, *, open_browser: bool = True) -> None:
-    """Sirve `directory` solo en esta máquina hasta Ctrl+C."""
+def lan_addresses() -> list[str]:
+    """IPv4 de esta máquina en la red local (sin loopback ni link-local)."""
+    found: set[str] = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            found.add(info[4][0])
+    except OSError:
+        pass
+    try:  # la IP de salida: no envía nada, solo elige la interfaz
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(("10.255.255.255", 1))
+            found.add(probe.getsockname()[0])
+    except OSError:
+        pass
+    return sorted(ip for ip in found if not ip.startswith(("127.", "169.254.")))
+
+
+def serve(directory: Path, port: int, *, open_browser: bool = True, lan: bool = False) -> None:
+    """Sirve `directory` hasta Ctrl+C: solo en esta máquina, o en toda la red local con `lan`."""
     handler = partial(SimpleHTTPRequestHandler, directory=str(directory))
-    with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
+    with ThreadingHTTPServer(("0.0.0.0" if lan else "127.0.0.1", port), handler) as server:
         url = f"http://127.0.0.1:{server.server_port}/"
         print(f"Web en {url} (Ctrl+C para salir)")
+        if lan:
+            for ip in lan_addresses():
+                print(f"  Desde otro dispositivo de la red: http://{ip}:{server.server_port}/")
+            print("  Cualquiera en esa red puede ver el resumen (nombres, wishlists y horas).")
         if open_browser:
             webbrowser.open(url)
         try:

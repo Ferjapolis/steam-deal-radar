@@ -96,6 +96,7 @@
     <button id="nav-history" aria-pressed="false">Historial</button>
     <button id="nav-play" aria-pressed="false">Resumen de juego</button>
     <button id="nav-wants" aria-pressed="false">Deseos</button>
+    <button id="nav-library" aria-pressed="false">Biblioteca</button>
   </nav>
   <section id="view-games">
   <div id="summary"></div>
@@ -114,7 +115,7 @@
       <option value="interest">Orden: interés del grupo</option>
     </select>
     <select id="member" aria-label="Deseado por"><option value="">Deseado por: todos</option></select>
-    <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los que ya tiene alguien</label>
+    <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los ya cubiertos (no hace falta comprarlos)</label>
   </div>
   <ul id="games"></ul>
   </section>
@@ -123,6 +124,20 @@
       <select id="play-member" aria-label="Integrante"><option value="">Todo el grupo</option></select>
     </div>
     <div id="play-body"></div>
+  </section>
+  <section id="view-library" hidden>
+    <div class="filters">
+      <input id="lib-search" type="search" placeholder="Buscar en la biblioteca…" aria-label="Buscar en la biblioteca">
+      <select id="lib-member" aria-label="Integrante"><option value="">Todo el grupo</option></select>
+      <select id="lib-sort" aria-label="Orden">
+        <option value="title">Orden: nombre</option>
+        <option value="hours">Orden: más horas</option>
+      </select>
+      <label class="check"><input type="checkbox" id="lib-unplayed"> Solo sin jugar</label>
+    </div>
+    <p class="muted" id="lib-count"></p>
+    <ul id="lib-list"></ul>
+    <button id="lib-more" hidden>Mostrar más</button>
   </section>
   <section id="view-wants" hidden>
     <div class="filters" id="wants-filters">
@@ -243,8 +258,13 @@
     if (family.wanted_by.length && (several || data.family.has_library))
       box.append(el("span", `Lo quieren: ${family.wanted_by.join(", ")}`, "chip want"));
     if (family.owned_by.length) {
-      const owners = family.owned_by.map((who) => `${who} (${fmtH(family.owned_hours?.[who] ?? 0)})`);
-      box.append(el("span", `Lo tiene: ${owners.join(", ")}`, "chip owned"));
+      const owners = family.owned_by.map((who) => `${who} (${fmtH(family.owned_hours?.[who] ?? 0)})`).join(", ");
+      const label = {
+        covered: `Cubierto por Préstamo familiar: lo tiene ${owners}`,
+        multiplayer: `Lo tiene ${owners}, pero es multijugador: conviene otra copia`,
+        no_sharing: `Lo tiene ${owners}, pero no admite Préstamo familiar`,
+      }[family.coverage] ?? `Lo tiene: ${owners}`;
+      box.append(el("span", label, family.coverage === "multiplayer" || family.coverage === "no_sharing" ? "chip saga" : "chip owned"));
     }
     if (family.saga && family.saga_owned.length) {
       const chip = el("span", `Saga ${family.saga}: tienen ${family.saga_owned.length} (${family.saga_hours} h)`, "chip saga");
@@ -277,7 +297,8 @@
       side.append(categoryIcons(game.details.categories));
     }
     if (side.children.length) item.append(side);
-    info.append(el("span", game.verdict, `tag ${game.verdict}`), external(game.title, store));
+    const covered = game.family?.coverage === "covered";
+    info.append(el("span", covered ? "CUBIERTO" : game.verdict, covered ? "tag" : `tag ${game.verdict}`), external(game.title, store));
     info.append(external("Ver en Steam ↗", store, "ext"), external("Abrir en la app", `steam://store/${game.appid}`, "ext"));
     if (game.verdict !== "COMPRAR") info.append(el("div", game.reason, "muted"));  // en COMPRAR solo repetía el precio
     if (game.reviews || game.shops) info.append(market(game));
@@ -298,7 +319,7 @@
       (!genre || g.details?.genres.includes(genre)) &&
       (!category || g.details?.categories.includes(category)) &&
       (!member || g.family?.wanted_by.includes(member)) &&
-      (!hideOwned || !g.family?.owned_by.length));
+      (!hideOwned || g.family?.coverage !== "covered"));
     if ($("sort").value === "interest")
       games = [...games].sort((a, b) => (b.family?.score ?? 0) - (a.family?.score ?? 0));  // estable: desempata el veredicto
     $("games").replaceChildren(...(games.length ? games.map(row) : [el("li", "No hay juegos para mostrar.")]));
@@ -744,14 +765,19 @@
     const wishes = games.flatMap((game) => game.family.wanted_by.filter((who) => !member || who === member).map((who) => ({ game, who })));
     const wanted = [...new Set(wishes.map((w) => w.game))];
     const shared = wanted.filter((g) => g.family.wanted_by.length > 1).length;
-    const priced = wanted.filter((g) => g.current_price !== null);
+    // lo que otro integrante ya tiene, es de un jugador y admite Préstamo familiar no hace falta comprarlo
+    const covered = wanted.filter((g) => g.family.coverage === "covered");
+    const priced = wanted.filter((g) => g.current_price !== null && g.family.coverage !== "covered");
     const sum = (field) => priced.reduce((a, g) => a + (g[field] ?? g.current_price), 0);
+    const saved = covered.reduce((a, g) => a + (g.current_price ?? 0), 0);
+    const usd0 = (v) => `US$${Math.round(v).toLocaleString("es")}`;
 
     const tiles = el("div", "", "tiles");
     const tile = (value, label) => { const t = el("div", "", "tile"); t.append(el("b", value), label); return t; };
     tiles.append(tile(wanted.length, "Juegos deseados"), tile(wishes.length, "Deseos en total"));
     if (!member) tiles.append(tile(shared, "Deseados por 2 o más"));
-    tiles.append(tile(`US$${Math.round(sum("current_price")).toLocaleString("es")}`, `Costo hoy (normal US$${Math.round(sum("regular")).toLocaleString("es")})`));
+    tiles.append(tile(usd0(sum("current_price")), `Costo hoy sin los cubiertos (normal ${usd0(sum("regular"))})`));
+    if (covered.length) tiles.append(tile(usd0(saved), `Ahorro: ${covered.length} juegos ya cubiertos por Préstamo familiar`));
 
     const legend = el("div", "", "legend");
     for (const who of members) {
@@ -785,15 +811,27 @@
       .slice(0, 25);
     const topTable = table(["Juego", "Quién lo desea", "Precio hoy"], top.map(({ g, who }) => [
       g.title, who.join(", "),
-      g.current_price === null ? "—" : `${usd(g.current_price)}${g.current_cut ? ` (−${g.current_cut}%)` : ""}`,
+      g.family.coverage === "covered" ? `Cubierto: lo tiene ${g.family.owned_by.join(", ")}`
+        : g.current_price === null ? "—" : `${usd(g.current_price)}${g.current_cut ? ` (−${g.current_cut}%)` : ""}`,
     ]));
     cards.push(playCard("Juegos más deseados", el("p", "Ordenados por cuántos integrantes los desean; sigue el puntaje de interés del grupo.", "muted"), topTable));
+
+    if (covered.length) {
+      const rows = [...covered].sort((a, b) => (b.current_price ?? 0) - (a.current_price ?? 0)).map((g) => [
+        g.title, g.family.wanted_by.filter((w) => !g.family.owned_by.includes(w)).join(", "),
+        g.family.owned_by.map((who) => `${who} (${fmtH(g.family.owned_hours?.[who] ?? 0)})`).join(", "),
+        g.current_price === null ? "—" : usd(g.current_price),
+      ]);
+      cards.push(playCard("Ya cubiertos por el grupo (no hace falta comprarlos)",
+        el("p", "Los tiene otro integrante, son de un jugador y admiten Préstamo familiar. Recordá que quien presta no puede jugar a la vez que el prestatario.", "muted"),
+        table(["Juego", "Lo desea", "Lo tiene (horas)", "Precio hoy"], rows)));
+    }
 
     if (!member && members.length > 1) {
       const rows = members.map((who) => {
         const mine = wishes.filter((w) => w.who === who), own = mine.map((w) => w.game);
         const pick = (keysOf, n) => tally(mine, keysOf).slice(0, n).map((r) => `${plain(r.title)} (${count(r)})`).join(", ") || "—";
-        const cost = own.filter((g) => g.current_price !== null).reduce((a, g) => a + g.current_price, 0);
+        const cost = own.filter((g) => g.current_price !== null && g.family.coverage !== "covered").reduce((a, g) => a + g.current_price, 0);
         return [who, own.length, pick((g) => g.details?.genres ?? [], 3), pick((g) => (g.details?.categories ?? []).filter((c) => !common.has(c)), 3), usd(cost)];
       });
       cards.push(playCard("Perfil de cada integrante", table(["Integrante", "Deseos", "Géneros", "Categorías", "Costo hoy"], rows)));
@@ -801,19 +839,66 @@
     body.replaceChildren(tiles, ...cards);
   }
 
+  // ---------- Biblioteca: todos los juegos que ya tiene alguien del grupo
+  const LIB_PAGE = 100;
+  let libShown = LIB_PAGE;
+  function buildLibrary(reset = true) {
+    const p = data.playtime, list = $("lib-list");
+    if (!p?.has) {
+      list.replaceChildren(el("li", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted"));
+      $("lib-more").hidden = true;
+      return;
+    }
+    if (reset) libShown = LIB_PAGE;
+    const member = $("lib-member").value, q = $("lib-search").value.trim().toLowerCase();
+    const hoursOf = (g) => (member ? g.hours[member] ?? 0 : Object.values(g.hours).reduce((a, b) => a + b, 0));
+    let games = p.library.filter((g) => (!member || g.owners.includes(member))
+      && (!q || g.title.toLowerCase().includes(q))
+      && (!$("lib-unplayed").checked || hoursOf(g) === 0));
+    if ($("lib-sort").value === "hours") games = [...games].sort((a, b) => hoursOf(b) - hoursOf(a) || a.title.localeCompare(b.title, "es"));
+    $("lib-count").textContent = `${games.length} juegos${member ? ` de ${member}` : ""} · ${fmtH(games.reduce((a, g) => a + hoursOf(g), 0))}`;
+    list.replaceChildren(...games.slice(0, libShown).map((g) => {
+      const item = el("li"), info = el("div", "", "info");
+      const store = `https://store.steampowered.com/app/${g.appid}/`;
+      const title = Object.assign(el("a", g.title), { href: store, target: "_blank", rel: "noopener" });
+      const chips = el("div", "", "chips");
+      for (const who of g.owners) {
+        if (member && who !== member) continue;
+        const chip = el("span", `${who}${g.hours[who] ? ` · ${fmtH(g.hours[who])}` : " · sin jugar"}`, "chip");
+        chip.style.borderLeft = `4px solid ${SERIES(p.members.indexOf(who))}`;
+        chips.append(chip);
+      }
+      info.append(title, chips);
+      const side = el("div", "", "side");
+      const cover = el("img", "", "cover");
+      Object.assign(cover, { src: `https://cdn.cloudflare.steamstatic.com/steam/apps/${g.appid}/header.jpg`, alt: "", loading: "lazy" });
+      cover.onerror = () => side.remove();
+      const link = Object.assign(el("a"), { href: store, target: "_blank", rel: "noopener" });
+      link.append(cover);
+      side.append(link);
+      item.append(side, info);
+      return item;
+    }));
+    $("lib-more").hidden = games.length <= libShown;
+    $("lib-more").textContent = `Mostrar más (${games.length - libShown})`;
+  }
+
   function showView(name) {
-    for (const view of ["games", "history", "play", "wants"]) {
+    for (const view of ["games", "history", "play", "wants", "library"]) {
       $(`view-${view}`).hidden = name !== view;
       $(`nav-${view}`).setAttribute("aria-pressed", name === view);
     }
     if (name === "history") { buildHistory(); redraws.forEach((r) => r.draw()); }
     if (name === "play") buildPlaytime();
     if (name === "wants") buildWants();
+    if (name === "library") buildLibrary();
   }
   $("nav-games").onclick = () => showView("games");
   $("nav-history").onclick = () => showView("history");
   $("nav-play").onclick = () => showView("play");
   $("nav-wants").onclick = () => showView("wants");
+  $("nav-library").onclick = () => showView("library");
+  $("lib-more").onclick = () => { libShown += LIB_PAGE; buildLibrary(false); };
 
   fetch("data.json", { cache: "no-store" })
     .then((response) => { if (!response.ok) throw new Error(response.status); return response.json(); })
@@ -836,6 +921,10 @@
         $("play-member").append(...data.playtime.members.map((n) => new Option(n, n)));
         $("play-member").onchange = buildPlaytime;
       }
+      if (data.playtime?.has) {
+        $("lib-member").append(...data.playtime.members.map((n) => new Option(n, n)));
+        $("lib-search").oninput = $("lib-member").onchange = $("lib-sort").onchange = $("lib-unplayed").onchange = () => buildLibrary();
+      }
       if (data.family) {
         $("wants-member").append(...data.family.members.map((n) => new Option(n, n)));
         $("wants-member").onchange = $("wants-sale").onchange = buildWants;
@@ -846,6 +935,7 @@
       if (location.hash === "#historial") showView("history");
       if (location.hash === "#resumen") showView("play");
       if (location.hash === "#deseos") showView("wants");
+      if (location.hash === "#biblioteca") showView("library");
     })
     .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
 </script>

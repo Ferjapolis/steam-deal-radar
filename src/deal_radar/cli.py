@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from .calendar import load_calendar, upcoming
 from .config import Settings
 from .family import FamilyInsights, build_family
 from .history import build_history
+from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .db import Store, snapshot_key
@@ -342,12 +344,12 @@ def _family_insights(store: Store) -> FamilyInsights | None:
         libraries=store.member_libraries(),
         infos=store.app_infos(),
         titles=store.titles(),
+        details=store.details(),
     )
 
 
-def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
-    if not _has_data(settings):
-        return 1
+def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
+    """Genera reports/web (index.html + data.json) con los datos de la base."""
     today = _today(args)
     snapshots = not settings.itad_api_key
     reports = _build_reports(settings, args, today)
@@ -362,7 +364,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         owned_hours = _owned_hours(store)
     finally:
         store.close()
-    out_dir = build_site(
+    return build_site(
         reports,
         Path("reports") / "web",
         details=details,
@@ -377,11 +379,34 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",
         notice=SNAPSHOT_NOTICE if snapshots else None,
     )
+
+
+def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
+    if not _has_data(settings):
+        return 1
+    out_dir = _build_web(settings, args)
     try:
-        serve(out_dir, args.port, open_browser=not args.no_open)
+        serve(out_dir, args.port, open_browser=not args.no_open, lan=args.lan)
     except OSError as exc:
         console.print(f"[red]No se pudo usar el puerto {args.port}: {exc}. Probá con --port.[/]")
         return 1
+    return 0
+
+
+def cmd_pdf(settings: Settings, args: argparse.Namespace) -> int:
+    if not _has_data(settings):
+        return 1
+    site = _build_web(settings, args)
+    data = json.loads((site / "data.json").read_text(encoding="utf-8"))
+    html = site.parent / "resumen.html"
+    html.write_text(build_print_html(data), encoding="utf-8")
+    pdf = Path(args.output) if args.output else site.parent / f"resumen_{_today(args):%Y-%m-%d}.pdf"
+    try:
+        render_pdf(html, pdf)
+    except (RuntimeError, OSError) as exc:
+        console.print(f"[red]{exc}[/] Podés abrir {html} en un navegador e imprimirlo como PDF.")
+        return 1
+    console.print(f"PDF: [bold]{pdf}[/]")
     return 0
 
 
@@ -417,8 +442,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_web.add_argument("--lookback", type=int, default=6, help="estacionales a considerar (default 6)")
     p_web.add_argument("--port", type=int, default=9730, help="puerto local (default 9730)")
     p_web.add_argument("--no-open", action="store_true", help="no abrir el navegador")
+    p_web.add_argument("--lan", action="store_true", help="aceptar conexiones de otros dispositivos de la red local")
     p_web.add_argument("--today", help=argparse.SUPPRESS)
     p_web.set_defaults(func=cmd_web)
+
+    p_pdf = sub.add_parser("pdf", help="genera un PDF del resumen para compartir")
+    p_pdf.add_argument("--min-cut", type=int, default=50, help="descuento objetivo en %% (default 50)")
+    p_pdf.add_argument("--lookback", type=int, default=6, help="estacionales a considerar (default 6)")
+    p_pdf.add_argument("--output", help="ruta del PDF (default reports/resumen_AAAA-MM-DD.pdf)")
+    p_pdf.add_argument("--today", help=argparse.SUPPRESS)
+    p_pdf.set_defaults(func=cmd_pdf)
 
     p_cal = sub.add_parser("calendar", help="próximas ofertas estacionales")
     p_cal.set_defaults(func=cmd_calendar)
