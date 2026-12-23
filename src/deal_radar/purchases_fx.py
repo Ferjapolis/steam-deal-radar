@@ -141,15 +141,8 @@ def savings(transactions: list, series: dict[date, float] | None) -> dict:
     }
 
 
-def games_table(
-    per_member: dict[str, list],
-    libraries: dict[str, dict[int, tuple[str | None, int]]],
-    titles: dict[int, str],
-    reviews: dict[int, dict],
-) -> list[dict]:
-    """Una fila por juego que alguien compró, con todo lo que se puede vincular al título: reseñas, quién lo
-    pagó (y cuánto, a qué precio de lista y con qué descuento) y las horas que jugó cada integrante.
-    `per_member` = integrante → transacciones; `libraries` = integrante → {appid: (nombre, minutos)}."""
+def title_index(libraries: dict[str, dict[int, tuple[str | None, int]]], titles: dict[int, str]) -> dict[str, int]:
+    """Título normalizado -> appid, con los nombres de las bibliotecas y los de la lista de deseos."""
     from .purchases import normalize_title
 
     index: dict[str, int] = {}
@@ -159,37 +152,142 @@ def games_table(
                 index.setdefault(normalize_title(name), appid)
     for appid, name in titles.items():
         index.setdefault(normalize_title(name), appid)
+    return index
 
+
+def attribute_gifts(
+    per_member: dict[str, list],
+    libraries: dict[str, dict[int, tuple[str | None, int]]],
+    index: dict[str, int],
+    gifts_to: dict[str, dict[str, str]] | None = None,
+    weights: dict[str, float] | None = None,
+) -> list[dict]:
+    """Una fila por juego regalado, con quién lo recibió. El historial de Steam no dice a quién se le regaló,
+    así que se deduce de las bibliotecas: si un solo integrante (aparte del comprador) lo tiene, es suyo;
+    si solo lo tiene el comprador, se lo quedó (cuenta como compra propia). Lo que no se puede deducir
+    (nadie lo tiene todavía, o lo tienen varios) queda «sin asignar», salvo que se anote con `deal-radar gift`
+    (`gifts_to`: comprador -> {título: integrante}). Lo cobrado de un pedido se reparte por `weights`."""
+    from .purchases import normalize_title, split_shares
+
+    rows = []
+    for buyer, transactions in per_member.items():
+        manual = {normalize_title(k): v for k, v in (gifts_to or {}).get(buyer, {}).items()}
+        for t in transactions:
+            if t.kind != "gift" or t.total is None or t.currency is None or t.day is None or not t.items:
+                continue
+            for name, share in zip(t.items, split_shares(t, weights)):
+                key = normalize_title(name)
+                appid = index.get(key)
+                owners = [m for m, lib in libraries.items() if appid is not None and appid in lib]
+                others = [m for m in owners if m != buyer]
+                to = manual.get(key)
+                if to is not None:
+                    status = "self" if to == buyer else "member"
+                elif len(others) == 1:
+                    to, status = others[0], "member"
+                elif not others and buyer in owners:
+                    to, status = buyer, "self"
+                else:
+                    to, status = None, "unknown"
+                rows.append({"buyer": buyer, "title": name, "key": key, "day": t.day, "currency": t.currency,
+                             "paid": abs(t.total) * share, "list": (t.list_price or 0.0) * share, "discount": t.discount_pct,
+                             "to": to, "status": status, "manual": key in manual})
+    return rows
+
+
+def gift_view(rows: list[dict], member: str | None) -> dict:
+    """Regalos de un integrante (hechos y recibidos) o de todos (`member=None`), con totales por moneda."""
+    mine = [r for r in rows if member is None or member in (r["buyer"], r["to"])]
+    totals: dict[str, dict[str, float]] = {}
+    for r in mine:
+        t = totals.setdefault(r["currency"], {"given": 0.0, "received": 0.0, "kept": 0.0, "unassigned": 0.0})
+        if r["status"] == "self":
+            if member in (None, r["buyer"]):
+                t["kept"] += r["paid"]
+        elif r["status"] == "unknown":
+            t["unassigned"] += r["paid"]
+        else:
+            if member in (None, r["buyer"]):
+                t["given"] += r["paid"]
+            if member in (None, r["to"]):
+                t["received"] += r["paid"]
+    return {
+        "totals": totals,
+        "rows": [{"title": r["title"], "from": r["buyer"], "to": r["to"], "status": r["status"], "paid": r["paid"],
+                  "currency": r["currency"], "day": r["day"].isoformat(), "discount": r["discount"], "manual": r["manual"]}
+                 for r in sorted(mine, key=lambda r: r["day"], reverse=True)],
+    }
+
+
+def games_table(
+    per_member: dict[str, list],
+    libraries: dict[str, dict[int, tuple[str | None, int]]],
+    titles: dict[int, str],
+    reviews: dict[int, dict],
+    gift_rows: list[dict] | None = None,
+    weights: dict[str, float] | None = None,
+) -> list[dict]:
+    """Una fila por juego que alguien compró, con todo lo que se puede vincular al título: reseñas, quién lo
+    pagó (y cuánto, a qué precio de lista y con qué descuento) y las horas que jugó cada integrante.
+    Los regalos van a nombre de quien los recibió (con quién lo regaló) o, si se los quedó el comprador, como compra suya.
+    `per_member` = integrante -> transacciones; `libraries` = integrante -> {appid: (nombre, minutos)}."""
+    from .purchases import normalize_title, split_shares
+
+    index = title_index(libraries, titles)
     rows: dict[str, dict] = {}
+
+    def entry(member: str, name: str, currency: str) -> dict | None:
+        key = normalize_title(name)
+        row = rows.setdefault(key, {"title": name, "appid": index.get(key), "members": {}})
+        m = row["members"].setdefault(member, {"paid": 0.0, "currency": currency, "list": 0.0, "discount": None, "day": None,
+                                               "gift": False, "to": None, "gift_from": None, "refunded": False, "hours": None})
+        return m if m["currency"] == currency else None  # otra moneda para el mismo juego: se queda con la primera
+
+    def add(m: dict, amount: float, list_price: float, discount, day) -> None:
+        m["paid"] += amount
+        if list_price:
+            m["list"] += list_price
+            m["discount"] = max(m["discount"] or 0, discount or 0)
+        if day and (m["day"] is None or day < m["day"]):
+            m["day"] = day
+
     for member, transactions in per_member.items():
         for t in transactions:
-            if t.kind not in ("purchase", "gift", "ingame", "refund") or t.total is None or t.currency is None or not t.items:
+            if t.kind not in ("purchase", "ingame", "refund") or t.total is None or t.currency is None or not t.items:
                 continue
-            sign = -1 if t.kind == "refund" else 1
-            for name in t.items:
-                key = normalize_title(name)
-                row = rows.setdefault(key, {"title": name, "appid": index.get(key), "members": {}})
-                m = row["members"].setdefault(member, {"paid": 0.0, "currency": t.currency, "list": 0.0, "discount": None,
-                                                       "day": None, "gift": False, "refunded": False, "hours": None})
-                if m["currency"] != t.currency:
-                    continue  # otra moneda para el mismo juego: se queda con la primera
-                m["paid"] += sign * abs(t.total) / len(t.items)
-                if t.kind == "refund":
-                    m["refunded"] = True
+            for name, share in zip(t.items, split_shares(t, weights)):
+                m = entry(member, name, t.currency)
+                if m is None:
                     continue
-                m["gift"] = m["gift"] or t.kind == "gift"
-                if t.list_price:
-                    m["list"] += t.list_price / len(t.items)
-                    m["discount"] = max(m["discount"] or 0, t.discount_pct or 0)
-                if t.day and (m["day"] is None or t.day < m["day"]):
-                    m["day"] = t.day
+                if t.kind == "refund":
+                    m["paid"] -= abs(t.total) * share
+                    m["refunded"] = True
+                else:
+                    add(m, abs(t.total) * share, (t.list_price or 0.0) * share, t.discount_pct, t.day)
+    for g in gift_rows or []:
+        buyer = entry(g["buyer"], g["title"], g["currency"])
+        if g["status"] == "self":
+            if buyer is not None:
+                add(buyer, g["paid"], g["list"], g["discount"], g["day"])
+            continue
+        if buyer is not None:
+            buyer["gift"] = True
+            buyer["to"] = g["to"]
+            add(buyer, g["paid"], g["list"], g["discount"], g["day"])
+        if g["to"] is not None:
+            receiver = entry(g["to"], g["title"], g["currency"])
+            if receiver is not None:
+                receiver["gift_from"] = g["buyer"]
+                add(receiver, g["paid"], g["list"], g["discount"], g["day"])
+
     out = []
     for row in rows.values():
         appid = row["appid"]
         for member, lib in libraries.items():
             if appid is not None and appid in lib:
                 row["members"].setdefault(member, {"paid": None, "currency": None, "list": 0.0, "discount": None, "day": None,
-                                                   "gift": False, "refunded": False, "hours": None})["hours"] = lib[appid][1] / 60
+                                                   "gift": False, "to": None, "gift_from": None, "refunded": False,
+                                                   "hours": None})["hours"] = lib[appid][1] / 60
         for m in row["members"].values():
             if m["paid"] is not None and m["paid"] <= 0.005 and m["refunded"]:
                 m["paid"] = None  # compra reembolsada entera: no se pagó
@@ -203,19 +301,29 @@ def games_table(
     return out
 
 
-def web_payload(transactions: list, summary, series: dict[date, float] | None, label: str | None, library: dict[str, int]) -> dict:
+def web_payload(transactions: list, summary, series: dict[date, float] | None, label: str | None, library: dict[str, int],
+                gift_rows: list[dict] | None = None, member: str | None = None) -> dict:
     """Resumen de compras para la web: solo agregados (nada de medios de pago ni de la cuenta).
     `summary` = purchases.summarize(transactions); `series` = cotización diaria (None = sin pesos)."""
-    from .purchases import hours_per_money
+    from .purchases import hours_per_money, normalize_title
 
+    received: dict[str, list[dict]] = {}
+    minutes = {normalize_title(n): m for n, m in library.items()}
+    for g in gift_rows or []:
+        if member and g["to"] == member and g["buyer"] != member and g["status"] == "member":
+            hours = minutes.get(g["key"], 0) / 60
+            received.setdefault(g["currency"], []).append(
+                {"title": g["title"], "paid": g["paid"], "hours": hours, "gift_from": g["buyer"],
+                 "per_hour": g["paid"] / hours if hours >= 0.1 else None})
     currencies = []
     for cs in summary.by_currency.values():
         currencies.append({
             "currency": cs.currency, "spent": cs.spent, "refunded": cs.refunded, "net": cs.spent - cs.refunded,
-            "gifts": cs.gifts, "topups": cs.topups,
+            "gifts": cs.gifts, "gifts_kept": cs.gifts_kept, "topups": cs.topups,
             "by_month": sorted(cs.by_month.items()),
             "top_games": sorted(cs.by_game.items(), key=lambda kv: -kv[1])[:15],
-            "cost_per_hour": [{"title": n, "paid": paid, "hours": h, "per_hour": ph} for n, paid, h, ph in hours_per_money(cs, library)],
+            "cost_per_hour": [{"title": n, "paid": paid, "hours": h, "per_hour": ph} for n, paid, h, ph in hours_per_money(cs, library)]
+            + received.get(cs.currency, []),
         })
     pesos = None
     if series and any(t.currency == "USD" for t in transactions):
@@ -234,5 +342,6 @@ def web_payload(transactions: list, summary, series: dict[date, float] | None, l
         "pesos": pesos,
         "months": monthly(transactions, series),
         "savings": savings(transactions, series),
+        "gifts": gift_view(gift_rows or [], member),
         "refunds": [{"day": t.day.isoformat() if t.day else None, "title": ", ".join(t.items) or "(sin nombre)", "amount": abs(t.total or 0), "currency": t.currency} for t in summary.refunds],
     }

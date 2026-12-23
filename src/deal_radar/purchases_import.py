@@ -138,7 +138,10 @@ def write_doc(directory: Path, steamid: str, doc: dict, *, force: bool = False) 
     before = None
     if path.exists():
         try:
-            before = len(json.loads(path.read_text(encoding="utf-8")).get("transactions") or [])
+            old = json.loads(path.read_text(encoding="utf-8"))
+            before = len(old.get("transactions") or [])
+            if isinstance(old.get("gifts_to"), dict) and "gifts_to" not in doc:
+                doc = {**doc, "gifts_to": old["gifts_to"]}  # a quién le regalaste cada juego: no está en el historial
         except (ValueError, AttributeError):
             before = None
         if before is not None and len(doc["transactions"]) < before and not force:
@@ -151,3 +154,39 @@ def write_doc(directory: Path, steamid: str, doc: dict, *, force: bool = False) 
     tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     tmp.replace(path)
     return path, before
+
+
+def read_gifts_to(directory: Path, steamid: str) -> dict[str, str]:
+    """Título -> integrante que recibió ese regalo, anotado a mano con `deal-radar gift`."""
+    path = directory / f"{steamid}.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8")).get("gifts_to")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+
+def set_gift_recipient(directory: Path, steamid: str, query: str, recipient: str | None) -> list[str]:
+    """Anota (o borra, con `recipient=None`) quién recibió los regalos cuyo título contiene `query`.
+    Devuelve los títulos afectados. Solo toca `gifts_to`; el resto del archivo queda igual."""
+    from .purchases import normalize_title
+
+    path = directory / f"{steamid}.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    wanted = normalize_title(query)
+    titles = {item for row in doc.get("transactions", []) if row.get("kind") == "gift" for item in row.get("items", [])
+              if wanted and wanted in normalize_title(item)}
+    gifts_to = dict(doc.get("gifts_to") or {})
+    for title in sorted(titles):
+        if recipient:
+            gifts_to[title] = recipient
+        else:
+            gifts_to.pop(title, None)
+    if titles:
+        doc["gifts_to"] = gifts_to
+        if not gifts_to:
+            doc.pop("gifts_to")
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        tmp.replace(path)
+    return sorted(titles)

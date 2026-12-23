@@ -18,10 +18,10 @@ from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .purchases import hours_per_money, load_json, read_history, summarize
-from .purchases_import import clean, purchases_dir, to_doc, write_doc
+from .purchases_import import clean, purchases_dir, read_gifts_to, set_gift_recipient, to_doc, write_doc
 from .achievements import build_achievements
 from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
-from .purchases_fx import games_table, to_pesos, web_payload
+from .purchases_fx import attribute_gifts, games_table, title_index, to_pesos, web_payload
 from .invested import build_investment, render_page
 from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
@@ -611,17 +611,39 @@ def _purchases_payload(store: Store, settings: Settings, path_text: str, fx_kind
                 groups[m.name] = (transactions, library_of(m.steamid))
         if not groups:
             return None
+    singles = dict(groups)
     if len(groups) > 1:  # todos juntos: sin costo por hora, que depende de la biblioteca de cada uno
         groups = {"Todos": ([t for tx, _ in groups.values() for t in tx], {}), **groups}
     kind = fx_kind if fx_kind in FX_LABELS else (None if fx_kind == "none" else "bolsa")
     series = load_history(kind, settings.db_path.parent, utcnow(), make_client) if kind else None
-    views = {name: web_payload(tx, summarize(tx), series, FX_LABELS.get(kind), lib) for name, (tx, lib) in groups.items()}
-    singles = {n: g for n, g in groups.items() if n != "Todos"}
-    reviews = {a: d for a, (d, _) in store.external("reviews").items()}
     names_by_steamid = {m.steamid: m.name for m in members}
     library_by_name = {names_by_steamid[sid]: lib for sid, lib in libraries.items() if sid in names_by_steamid}
-    games = games_table({n: tx for n, (tx, _) in singles.items()}, library_by_name, store.titles(), reviews)
+    index = title_index(library_by_name, store.titles())
+    weights = _list_weights(store, index, [t for tx, _ in singles.values() for t in tx])
+    folder = purchases_dir(settings.db_path)
+    gifts_to = {m.name: read_gifts_to(folder, m.steamid) for m in members}
+    per_member = {n: tx for n, (tx, _) in singles.items()}
+    gift_rows = attribute_gifts(per_member, library_by_name, index, gifts_to, weights)
+    kept = {n: {g["key"] for g in gift_rows if g["buyer"] == n and g["status"] == "self"} for n in per_member}
+    everyone = {g["key"] for g in gift_rows}  # en la vista de todos, un regalo es gasto de la familia en ese juego
+    views = {
+        name: web_payload(tx, summarize(tx, weights, everyone if name == "Todos" else kept.get(name)), series,
+                          FX_LABELS.get(kind), lib, gift_rows, None if name == "Todos" else name)
+        for name, (tx, lib) in groups.items()
+    }
+    reviews = {a: d for a, (d, _) in store.external("reviews").items()}
+    games = games_table(per_member, library_by_name, store.titles(), reviews, gift_rows, weights)
     return {"order": list(views), "views": views, "games": games, "members": list(library_by_name) or list(singles)}
+
+
+def _list_weights(store: Store, index: dict[str, int], transactions: list) -> dict[str, float]:
+    """Precio de lista de hoy (US$) de los juegos de pedidos con varios títulos, para repartir lo cobrado."""
+    from .purchases import normalize_title
+
+    keys = {normalize_title(i) for t in transactions if len(t.items) > 1 for i in t.items}
+    appids = {k: index[k] for k in keys if k in index}
+    prices = store.price_series(sorted(set(appids.values())), itad=False)
+    return {k: points[-1].regular for k, a in appids.items() if (points := prices.get(a)) and points[-1].regular > 0}
 
 
 def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
@@ -777,6 +799,34 @@ def cmd_import_purchases(settings: Settings, args: argparse.Namespace) -> int:
         + (f" (reemplaza {before})" if before is not None else "")
     )
     console.print("[dim]Corré `deal-radar sync` para cargarlas a la base. El archivo no lleva dígitos de tarjeta, pero sí montos: no lo subas.[/]")
+    return 0
+
+
+def cmd_gift(settings: Settings, args: argparse.Namespace) -> int:
+    """Anota a quién le regalaste un juego (el historial de Steam no lo dice) en el JSON del comprador."""
+    recipient = None
+    if not args.clear:
+        member = _member_by_name(settings, args.to)
+        if member is None:
+            console.print(f"[red]Falta --to con un integrante de family.toml.[/] Integrantes: {', '.join(m.name for m in settings.members())}.")
+            return 1
+        recipient = member.name
+    buyers = [m for m in settings.members() if not args.sender or m.name.lower() == args.sender.lower()]
+    if not buyers:
+        console.print(f"[red]No conozco al integrante «{args.sender}».[/]")
+        return 1
+    folder = purchases_dir(settings.db_path)
+    done = 0
+    for buyer in buyers:
+        if not (folder / f"{buyer.steamid}.json").exists():
+            continue
+        for title in set_gift_recipient(folder, buyer.steamid, args.title, recipient):
+            console.print(f"{buyer.name}: «{title}» " + (f"-> regalo para [bold]{recipient}[/]" if recipient else "-> sin destinatario anotado"))
+            done += 1
+    if not done:
+        console.print(f"[yellow]No encontré regalos que contengan «{args.title}» en data/purchases/.[/] Tiene que figurar como «Compra como regalo» en el historial importado.")
+        return 1
+    console.print("[dim]Se ve en la pestaña Compras al regenerar la web (o con el próximo sync).[/]")
     return 0
 
 
@@ -1014,6 +1064,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--member", help="integrante de quien es el historial (nombre en family.toml)")
     p_imp.add_argument("--force", action="store_true", help="reemplazar el archivo guardado aunque el nuevo tenga menos transacciones")
     p_imp.set_defaults(func=cmd_import_purchases)
+
+    p_gift = sub.add_parser("gift", help="anota a quién le regalaste un juego (Steam no lo informa); sin esto se deduce de las bibliotecas")
+    p_gift.add_argument("title", help="parte del título del juego regalado")
+    p_gift.add_argument("--to", help="integrante que lo recibió")
+    p_gift.add_argument("--from", dest="sender", help="quién lo compró (si se repite entre integrantes)")
+    p_gift.add_argument("--clear", action="store_true", help="borrar la anotación y volver a deducirlo")
+    p_gift.set_defaults(func=cmd_gift)
 
     p_buy = sub.add_parser("purchases", help="resume el historial de compras de Steam (HTML, .xlsx, .json o lo guardado por el sync)")
     p_buy.add_argument("file", nargs="?", help="historial de compras (HTML guardado, .xlsx o .json); sin archivo usa lo que cargó el sync del integrante")

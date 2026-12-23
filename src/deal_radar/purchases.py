@@ -297,8 +297,9 @@ class CurrencySummary:
     spent: float = 0.0  # compras y regalos
     refunded: float = 0.0
     by_month: dict[str, float] = field(default_factory=dict)  # neto (compras − reembolsos)
-    by_game: dict[str, float] = field(default_factory=dict)  # neto por juego (sin regalos que compraste)
-    gifts: float = 0.0  # parte de `spent` que fueron regalos para otros
+    by_game: dict[str, float] = field(default_factory=dict)  # neto por juego (con los regalos que te quedaste, sin los que diste)
+    gifts: float = 0.0  # parte de `spent` que fueron regalos (incluye los que te quedaste)
+    gifts_kept: float = 0.0  # parte de `gifts` que fue para vos mismo
     topups: float = 0.0  # crédito cargado en la cartera (no es gasto: se gasta al comprar)
 
 
@@ -317,7 +318,27 @@ def TOPUP_ITEM(t: Transaction) -> bool:
     return any(TOPUP.search(i) for i in t.items)
 
 
-def summarize(transactions: list[Transaction]) -> HistorySummary:
+def split_shares(t: Transaction, weights: dict[str, float] | None = None) -> list[float]:
+    """Cómo se reparte lo cobrado de un pedido entre sus juegos (suman 1). El historial de Steam solo trae el
+    total y el descuento promedio del carrito, así que se reparte según el precio de lista de cada juego
+    (`weights`: título normalizado -> precio). A los que no tienen precio se les da el promedio de los demás;
+    sin ningún precio, partes iguales."""
+    names = t.items or ("(sin nombre)",)
+    known = [weights.get(normalize_title(n)) for n in names] if weights else []
+    known = [w if w and w > 0 else None for w in known]
+    if not known or all(w is None for w in known):
+        return [1 / len(names)] * len(names)
+    mean = sum(w for w in known if w) / sum(1 for w in known if w)
+    filled = [w or mean for w in known]
+    total = sum(filled)
+    return [w / total for w in filled]
+
+
+def summarize(
+    transactions: list[Transaction], weights: dict[str, float] | None = None, kept: set[str] | None = None
+) -> HistorySummary:
+    """`weights` reparte los pedidos con varios juegos por precio de lista (ver `split_shares`); `kept` =
+    títulos normalizados de regalos que el comprador se quedó: cuentan como compras suyas en el detalle por juego."""
     by_currency: dict[str, CurrencySummary] = {}
     refunds, unrecognized = [], []
     kinds: dict[str, int] = defaultdict(int)
@@ -342,12 +363,15 @@ def summarize(transactions: list[Transaction]) -> HistorySummary:
             refunds.append(t)
         else:
             cs.spent += amount
-        if t.kind == "gift":
+        gift = t.kind == "gift"
+        if gift:
             cs.gifts += amount
-            continue
-        for name in t.items or ("(sin nombre)",):
-            share = amount / max(len(t.items), 1)
-            cs.by_game[name] = cs.by_game.get(name, 0.0) + sign * share
+        for name, share in zip(t.items or ("(sin nombre)",), split_shares(t, weights)):
+            if gift and normalize_title(name) not in (kept or ()):
+                continue
+            if gift:
+                cs.gifts_kept += amount * share
+            cs.by_game[name] = cs.by_game.get(name, 0.0) + sign * amount * share
     days = [t.day for t in transactions if t.day]
     return HistorySummary(
         count=len(transactions),

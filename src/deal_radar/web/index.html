@@ -1266,7 +1266,7 @@
         grid.append(el("div", r.month, "name"), track, el("div", r.rate ? peso(r.rate) : "—", "val"), el("div", r.usd ? money(r.usd, "USD") : "—", "val"), el("div", r.pesos === null ? "—" : `${peso(r.pesos)}${r.pesos_partial ? "*" : ""}`, "val"));
       }
       grid.append(el("div", "Total", "name"), el("div"), el("div", p.pesos?.average_rate ? peso(p.pesos.average_rate) : "—", "val"), el("div", money(usd, "USD"), "val"), el("div", `${peso(pesos)}${partial ? "*" : ""}`, "val"));
-      const gifts = p.currencies.filter((c) => c.gifts).map((c) => `${money(c.gifts, c.currency)} del gasto en ${c.currency} fueron regalos para otros`);
+      const gifts = p.currencies.filter((c) => c.gifts).map((c) => `${money(c.gifts, c.currency)} del gasto en ${c.currency} fueron regalos${c.gifts_kept ? ` (${money(c.gifts_kept, c.currency)} se los quedó quien los compró y cuentan como compras suyas)` : ""}`);
       const topups = p.currencies.filter((c) => c.topups).map((c) => `cargaste ${money(c.topups, c.currency)} de crédito en la cartera (no cuenta como gasto)`);
       const extra = [...gifts, ...topups].join("; ");
       cards.push(playCard("Por mes", el("p", `Neto de reembolsos. Cada compra en USD se pasó al ${p.pesos?.label ?? "dólar"} de su día (el último disponible si fue fin de semana o feriado); lo cobrado en pesos se suma tal cual. Estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.${p.pesos?.skipped ? ` ${p.pesos.skipped} compra(s) quedaron sin convertir por ser anteriores a la serie (*).` : ""}${extra ? ` ${extra[0].toUpperCase()}${extra.slice(1)}.` : ""}`, "muted"), grid));
@@ -1275,14 +1275,24 @@
     // Por integrante (solo en la vista de todos juntos)
     if (purchasesView === "Todos") {
       cards.push(playCard("Por integrante", table(
-        ["Integrante", "Transacciones", "Neto US$", "Neto en pesos", "Regalos US$", "Ahorro US$", "Ahorro en pesos", "Con descuento"],
+        ["Integrante", "Transacciones", "Neto US$", "Neto en pesos", "Regalos hechos US$", "Regalos recibidos US$", "Ahorro US$", "Ahorro en pesos", "Con descuento"],
         members.map((n) => {
           const v = root.views[n], u = cur(v, "USD"), s = sav(v, "USD");
           const total = v.savings.currencies.reduce((a, c) => a + c.count, 0), discounted = v.savings.currencies.reduce((a, c) => a + c.discounted, 0);
-          return [n, String(v.count), u ? money(u.net, "USD") : "—", v.pesos ? peso(v.pesos.net) : "—", u?.gifts ? money(u.gifts, "USD") : "—",
+          const g = v.gifts.totals.USD;
+          return [n, String(v.count), u ? money(u.net, "USD") : "—", v.pesos ? peso(v.pesos.net) : "—", g?.given ? money(g.given, "USD") : "—", g?.received ? money(g.received, "USD") : "—",
             s ? `${money(s.saved, "USD")} (${pct(s.pct)})` : "—", v.savings.pesos ? peso(v.savings.pesos) : "—", total ? `${discounted} de ${total}` : "—"];
         }),
       )));
+    }
+
+    // Regalos: a quién llegó cada uno (se deduce de las bibliotecas; se puede anotar con «deal-radar gift»)
+    if (p.gifts.rows.length) {
+      const who = (g) => (g.status === "self" ? "para sí" : g.to ?? "sin asignar") + (g.manual ? " (anotado)" : "");
+      const sums = Object.entries(p.gifts.totals).map(([c, t]) => `${money(t.given, c)} dados, ${money(t.received, c)} recibidos${t.kept ? `, ${money(t.kept, c)} que se quedó el comprador` : ""}${t.unassigned ? `, ${money(t.unassigned, c)} sin asignar` : ""} en ${c}`).join("; ");
+      cards.push(playCard("Regalos",
+        el("p", `${sums}. Steam no dice a quién se regaló: se deduce de las bibliotecas (si solo un integrante lo tiene, es suyo; si solo lo tiene quien lo compró, se lo quedó). Lo que todavía nadie tiene queda «sin asignar»: se anota con «deal-radar gift "juego" --to Nombre». El costo es el reparto del carrito según el precio de lista de cada juego, no un precio individual.`, "muted"),
+        table(["Fecha", "Juego", "De", "Para", "Costo", "Descuento"], p.gifts.rows.map((g) => [day(g.day), g.title, g.from, who(g), money(g.paid, g.currency), g.discount ? `−${g.discount} %` : "—"]))));
     }
 
     // Ahorro por tipo de descuento de la vista elegida y, en la de todos, comparado entre integrantes
@@ -1305,7 +1315,7 @@
     for (const c of p.currencies) {
       if (c.top_games.length) cards.push(playCard(`Lo más gastado por juego (${c.currency})`, table(["Juego", "Neto"], c.top_games.map(([n, v]) => [n, money(v, c.currency)]))));
       if (c.cost_per_hour.length) cards.push(playCard(`Costo por hora (${c.currency})`, el("p", "Juegos de tu biblioteca que pagaste; los sin jugar van primero.", "muted"),
-        table(["Juego", "Pagado", "Horas", "Por hora"], c.cost_per_hour.map((r) => [r.title, money(r.paid, c.currency), fmtH(r.hours), r.per_hour === null ? "sin jugar" : money(r.per_hour, c.currency)]))));
+        table(["Juego", "Pagado", "Horas", "Por hora"], c.cost_per_hour.map((r) => [r.gift_from ? `${r.title} (regalo de ${r.gift_from})` : r.title, money(r.paid, c.currency), fmtH(r.hours), r.per_hour === null ? "sin jugar" : money(r.per_hour, c.currency)]))));
     }
     if (p.refunds.length) cards.push(playCard("Reembolsos", table(["Fecha", "Juego", "Monto"], p.refunds.map((r) => [day(r.day), r.title, money(r.amount, r.currency)]))));
     if (root.games?.length) cards.push(gamesTable(root, money, day, pct));
@@ -1327,12 +1337,13 @@
       const played = m.hours !== null && m.hours >= 0.1;
       const paid = m.paid !== null && m.paid > 0.005;
       const top = el("div", played ? hours(m.hours) : paid ? (m.gift ? "regalo" : m.hours === null ? "no lo tiene" : "sin jugar") : m.refunded ? "reembolsado" : m.hours !== null ? "sin jugar" : "—");
+      const origin = m.gift_from ? `regalo de ${m.gift_from}` : m.gift ? (m.to ? `regalo para ${m.to}` : "regalo sin asignar") : "";
       top.style.fontWeight = "600";
       td.append(top);
       if (paid) {
-        const bits = [`${m.gift && played ? "regalo " : ""}${money(m.paid, m.currency)}`];
+        const bits = [`${origin ? `${origin} · ` : ""}${money(m.paid, m.currency)}`];
         if (m.discount) bits.push(`−${m.discount} %`);
-        if (played && !m.gift) bits.push(`${money(m.paid / m.hours, m.currency)}/h`);
+        if (played && !m.gift) bits.push(`${money(m.paid / m.hours, m.currency)}/h`);  // lo que regalaste a otro no se mide con tus horas
         td.append(el("div", bits.join(" · "), "muted"));
       } else if (m.hours !== null) td.append(el("div", "no lo pagó", "muted"));
       return td;
@@ -1344,7 +1355,7 @@
       headRow.append(...["Juego", "Reseñas", "Comprado", "Descuento", "Ahorro", ...members, "En la familia"].map((h) => el("th", h)));
       t.append(headRow);
       for (const g of shown) {
-        const buyers = Object.values(g.members).filter((m) => m.paid !== null && m.paid > 0.005);
+        const buyers = Object.values(g.members).filter((m) => m.paid !== null && m.paid > 0.005 && !m.gift_from);  // quien recibió un regalo no lo pagó
         const dates = buyers.map((m) => m.day).filter(Boolean).sort();
         const discount = Math.max(0, ...buyers.map((m) => m.discount || 0));
         const savedBy = {};

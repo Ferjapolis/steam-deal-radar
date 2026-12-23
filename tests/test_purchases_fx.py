@@ -118,12 +118,15 @@ def test_games_table_links_titles_hours_and_payer():
                   _tx(date(2026, 1, 3), "gift", ["Regalo"], 3.0)],
           "Ana": [_tx(date(2026, 2, 1), "purchase", ["Dos Juegos A", "Dos Juegos B"], 10.0), _tx(date(2026, 2, 2), "refund", ["Dos Juegos B"], 5.0)]}
     libs = {"Fer": {7: ("Hades", 150)}, "Ana": {7: ("Hades", 60)}}
-    rows = {r["title"]: r for r in games_table(tx, libs, {}, {7: {"label": "Muy positivas", "percent": 98}})}
+    from deal_radar.purchases_fx import attribute_gifts, title_index
+
+    gifts = attribute_gifts(tx, libs, title_index(libs, {}))
+    rows = {r["title"]: r for r in games_table(tx, libs, {}, {7: {"label": "Muy positivas", "percent": 98}}, gifts)}
     hades = rows["Hades™"]
     assert hades["appid"] == 7 and hades["reviews"]["percent"] == 98 and hades["owners"] == 2
     assert hades["members"]["Fer"]["hours"] == 2.5 and hades["members"]["Fer"]["paid"] == 5.0 and hades["members"]["Fer"]["saved"] == 15.0
     assert hades["members"]["Ana"]["paid"] is None and hades["members"]["Ana"]["hours"] == 1.0  # lo juega pero no lo pagó
-    assert rows["Regalo"]["members"]["Fer"]["gift"] and rows["Regalo"]["appid"] is None
+    assert rows["Regalo"]["members"]["Fer"]["gift"] and rows["Regalo"]["appid"] is None  # nadie lo tiene: sin asignar
     assert rows["Dos Juegos B"]["members"]["Ana"]["paid"] is None  # reembolsado entero
     assert rows["Dos Juegos A"]["members"]["Ana"]["paid"] == 5.0  # el pedido se reparte entre sus juegos
 
@@ -134,3 +137,55 @@ def test_html_row_discount_is_parsed():
     assert parse_discount("-69% $65.77 USD $20.06 USD", "USD") == (65.77, 69)
     assert parse_discount("$20.00 USD", "USD") == (None, None)
     assert parse_discount("-74% ARS$ 1.815,00 ARS$ 471,90", "USD") == (None, 74)  # otra moneda: sin precio de lista
+
+
+def test_split_shares_weights_cart_by_list_price():
+    from deal_radar.purchases import split_shares
+
+    t = _tx(date(2026, 1, 1), "gift", ["Caro", "Barato", "Sin precio"], 20.0)
+    assert split_shares(t, None) == [1 / 3] * 3
+    shares = split_shares(t, {"caro": 30.0, "barato": 10.0})  # el que no tiene precio recibe el promedio (20)
+    assert [round(x, 3) for x in shares] == [0.5, 0.167, 0.333] and abs(sum(shares) - 1) < 1e-9
+    assert split_shares(t, {"otro": 5.0}) == [1 / 3] * 3  # ningún precio conocido: partes iguales
+
+
+def test_gifts_are_attributed_from_libraries_and_manual_notes():
+    from deal_radar.purchases_fx import attribute_gifts, gift_view, title_index
+    from deal_radar.purchases import summarize
+
+    libs = {"Fer": {1: ("Se lo quedó", 600), 3: ("Dos lo tienen", 60)}, "Feli": {2: ("Para Feli", 120), 3: ("Dos lo tienen", 0)},
+            "Ana": {3: ("Dos lo tienen", 0)}}
+    tx = {"Fer": [_tx(date(2026, 1, 1), "gift", ["Se lo quedó", "Para Feli", "Dos lo tienen", "Todavía nadie"], 40.0, list_price=80.0, pct=50)]}
+    index = title_index(libs, {})
+    by_title = {r["title"]: r for r in attribute_gifts(tx, libs, index)}
+    assert (by_title["Se lo quedó"]["status"], by_title["Se lo quedó"]["to"]) == ("self", "Fer")
+    assert (by_title["Para Feli"]["status"], by_title["Para Feli"]["to"]) == ("member", "Feli")
+    assert by_title["Dos lo tienen"]["status"] == "unknown"  # lo tienen dos más: no se sabe a quién
+    assert by_title["Todavía nadie"]["status"] == "unknown"
+    manual = {r["title"]: r for r in attribute_gifts(tx, libs, index, {"Fer": {"Todavía nadie": "Feli"}})}
+    assert (manual["Todavía nadie"]["status"], manual["Todavía nadie"]["to"], manual["Todavía nadie"]["manual"]) == ("member", "Feli", True)
+    rows = attribute_gifts(tx, libs, index, {"Fer": {"Todavía nadie": "Feli"}})
+    feli = gift_view(rows, "Feli")["totals"]["USD"]
+    fer = gift_view(rows, "Fer")["totals"]["USD"]
+    assert feli["received"] > 0 and feli["given"] == 0 and fer["given"] == feli["received"] and fer["kept"] == 10.0
+    kept = {r["key"] for r in rows if r["status"] == "self"}
+    cs = summarize(tx["Fer"], None, kept).by_currency["USD"]
+    assert cs.by_game == {"Se lo quedó": 10.0} and cs.gifts == 40.0 and cs.gifts_kept == 10.0  # los que regaló no son «lo gastado en juegos propios»
+
+
+def test_gift_recipient_is_saved_in_the_json_and_survives_reimport(tmp_path):
+    import json
+
+    from deal_radar.purchases_import import read_gifts_to, set_gift_recipient, write_doc
+
+    doc = {"member": "Fer", "steamid": "1", "transactions": [
+        {"date": "2026-01-01", "kind": "gift", "items": ["Resident Evil 4 Gold Edition", "Otro"], "total": 5.0, "currency": "USD"}]}
+    write_doc(tmp_path, "1", doc)
+    assert set_gift_recipient(tmp_path, "1", "resident evil", "Feli") == ["Resident Evil 4 Gold Edition"]
+    assert read_gifts_to(tmp_path, "1") == {"Resident Evil 4 Gold Edition": "Feli"}
+    write_doc(tmp_path, "1", doc)  # re-importar el historial no pierde lo anotado
+    assert read_gifts_to(tmp_path, "1") == {"Resident Evil 4 Gold Edition": "Feli"}
+    assert json.loads((tmp_path / "1.json").read_text(encoding="utf-8"))["transactions"] == doc["transactions"]
+    assert set_gift_recipient(tmp_path, "1", "no existe", "Feli") == []
+    set_gift_recipient(tmp_path, "1", "resident evil", None)
+    assert read_gifts_to(tmp_path, "1") == {}
