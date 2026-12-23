@@ -1,0 +1,257 @@
+"""Historial de compras de Steam, leído de la página guardada (Detalles de la cuenta >
+Ver historial de compras). Steam no tiene API para esto, así que todo corre local sobre un
+HTML que guardás vos: el programa nunca pide ni toca tu sesión.
+
+El parser es tolerante (español e inglés) pero depende de la estructura de la página
+(`tr.wallet_table_row` con celdas `wht_date`, `wht_items`, `wht_type`, `wht_total`...).
+Si Steam la cambia, `parse_history` devuelve una lista vacía en vez de inventar datos.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass, field
+from datetime import date
+from html.parser import HTMLParser
+
+MONTHS = {
+    "ene": 1, "jan": 1, "feb": 2, "mar": 3, "abr": 4, "apr": 4, "may": 5, "jun": 6,
+    "jul": 7, "ago": 8, "aug": 8, "sep": 9, "set": 9, "oct": 10, "nov": 11, "dic": 12, "dec": 12,
+}
+
+# (palabras clave del tipo de transacción, categoría); la primera que coincida gana
+KINDS = [
+    (("reembols", "refund"), "refund"),
+    (("regalo", "gift"), "gift"),
+    (("mercado", "market"), "market"),
+    (("fondos", "cartera", "wallet", "funds"), "wallet"),
+    (("en el juego", "in-game", "ingame", "microtrans"), "ingame"),
+    (("compra", "purchase", "adquisici"), "purchase"),
+]
+
+
+@dataclass(frozen=True)
+class Transaction:
+    day: date | None
+    raw_date: str
+    items: tuple[str, ...]
+    kind: str  # purchase | refund | gift | market | wallet | ingame | other
+    raw_type: str
+    total: float | None  # None = sin monto (p. ej. "Gratis" o texto no reconocido)
+    currency: str | None
+    payment: str | None = None
+    wallet_change: float | None = None
+
+
+# --- lectura del HTML ----------------------------------------------------------
+
+
+class _Rows(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.rows: list[dict[str, list[tuple[str, bool]]]] = []
+        self._row: dict[str, list[tuple[str, bool]]] | None = None
+        self._cell: str | None = None
+        self._payment_depth: list[int] = []
+        self._depth = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        classes = ((dict(attrs).get("class")) or "").split()
+        if tag == "tr" and "wallet_table_row" in classes:
+            self._row = {}
+        elif self._row is not None and tag == "td":
+            cell = next((c for c in classes if c.startswith("wht_")), None)
+            self._cell = cell
+            if cell is not None:
+                self._row.setdefault(cell, [("", False)])
+                self._row[cell].append(("", False))  # separador de línea
+        elif self._cell is not None and self._row is not None:
+            if tag in ("br", "div", "p"):
+                self._row[self._cell].append(("", False))
+            if tag == "div" and any("payment" in c for c in classes):
+                self._payment_depth.append(self._depth)
+            if tag == "div":
+                self._depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "tr" and self._row is not None:
+            self.rows.append(self._row)
+            self._row, self._cell, self._payment_depth, self._depth = None, None, [], 0
+        elif tag == "td":
+            self._cell = None
+            self._payment_depth, self._depth = [], 0
+        elif tag == "div" and self._cell is not None:
+            self._depth -= 1
+            if self._payment_depth and self._payment_depth[-1] == self._depth:
+                self._payment_depth.pop()
+                self._row[self._cell].append(("", False))
+
+    def handle_data(self, data: str) -> None:
+        if self._row is None or self._cell is None or not data.strip():
+            return
+        lines = self._row[self._cell]
+        text, _ = lines[-1]
+        lines[-1] = ((text + " " + data.strip()).strip(), bool(self._payment_depth))
+
+
+def parse_history(html: str) -> list[Transaction]:
+    parser = _Rows()
+    parser.feed(html)
+    result = []
+    for row in parser.rows:
+        cells = {k: [(t, p) for t, p in v if t] for k, v in row.items()}
+        raw_date = " ".join(t for t, _ in cells.get("wht_date", []))
+        raw_type = " ".join(t for t, _ in cells.get("wht_type", []))
+        items = tuple(t for t, p in cells.get("wht_items", []) if not p)
+        payment = next((t for t, p in cells.get("wht_items", []) if p), None)
+        currency, total = parse_amount(" ".join(t for t, _ in cells.get("wht_total", [])))
+        _, change = parse_amount(" ".join(t for t, _ in cells.get("wht_change", [])))
+        result.append(
+            Transaction(parse_date(raw_date), raw_date, items, classify(raw_type), raw_type,
+                        total, currency, payment, change)
+        )
+    return result
+
+
+def classify(raw_type: str) -> str:
+    text = _plain(raw_type)
+    for words, kind in KINDS:
+        if any(w in text for w in words):
+            return kind
+    return "other"
+
+
+def _plain(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if unicodedata.category(c) != "Mn")
+
+
+def parse_date(text: str) -> date | None:
+    """`17 dic. 2025`, `17 Dec, 2025` o `Dec 17, 2025`."""
+    m = re.search(r"(\d{1,2})\s+([A-Za-zñÑ]+)\.?,?\s+(\d{4})", text) or None
+    if m:
+        day, month, year = m.group(1), m.group(2), m.group(3)
+    else:
+        m = re.search(r"([A-Za-zñÑ]+)\.?\s+(\d{1,2}),?\s+(\d{4})", text)
+        if not m:
+            return None
+        month, day, year = m.group(1), m.group(2), m.group(3)
+    number = MONTHS.get(_plain(month)[:3])
+    try:
+        return date(int(year), number, int(day)) if number else None
+    except ValueError:
+        return None
+
+
+def parse_amount(text: str) -> tuple[str | None, float | None]:
+    """`ARS$ 12.345,67`, `$12.34 USD`, `-US$ 5,00`; (None, None) si no hay número."""
+    m = re.search(r"-?\s*\d[\d.,\s]*", text)
+    if not m:
+        return None, None
+    number = m.group(0).replace(" ", "").replace("\u00a0", "")
+    negative = number.startswith("-") or text.strip().startswith("-") or text.strip().startswith("−")
+    digits = number.lstrip("-").rstrip(".,")
+    if "," in digits and "." in digits:
+        decimal = "," if digits.rfind(",") > digits.rfind(".") else "."
+    elif "," in digits or "." in digits:
+        sep = "," if "," in digits else "."
+        decimal = sep if len(digits) - digits.rfind(sep) - 1 in (1, 2) and digits.count(sep) == 1 else None
+    else:
+        decimal = None
+    for sep in ".,":
+        if sep != decimal:
+            digits = digits.replace(sep, "")
+    if decimal:
+        digits = digits.replace(decimal, ".")
+    letters = re.findall(r"[A-Za-z]{2,4}", text.replace(m.group(0), " "))
+    currency = (letters[0] if letters else None) or ("USD" if "$" in text else None)
+    if currency and currency.upper() in ("US", "USD"):
+        currency = "USD"
+    try:
+        value = float(digits)
+    except ValueError:
+        return None, None
+    return currency, -value if negative else value
+
+
+# --- resumen -------------------------------------------------------------------
+
+
+@dataclass
+class CurrencySummary:
+    currency: str
+    spent: float = 0.0  # compras y regalos
+    refunded: float = 0.0
+    by_month: dict[str, float] = field(default_factory=dict)  # neto (compras − reembolsos)
+    by_game: dict[str, float] = field(default_factory=dict)  # neto por juego
+
+
+@dataclass
+class HistorySummary:
+    count: int
+    first: date | None
+    last: date | None
+    by_currency: dict[str, CurrencySummary]
+    refunds: list[Transaction]
+    kinds: dict[str, int]
+    unrecognized: list[Transaction]  # sin fecha o sin monto en filas de compra/reembolso
+
+
+def summarize(transactions: list[Transaction]) -> HistorySummary:
+    by_currency: dict[str, CurrencySummary] = {}
+    refunds, unrecognized = [], []
+    kinds: dict[str, int] = defaultdict(int)
+    for t in transactions:
+        kinds[t.kind] += 1
+        if t.kind not in ("purchase", "gift", "refund", "ingame"):
+            continue
+        if t.total is None or t.currency is None or t.day is None:
+            if t.total is not None or t.kind == "refund":
+                unrecognized.append(t)
+            continue
+        cs = by_currency.setdefault(t.currency, CurrencySummary(t.currency))
+        amount = abs(t.total)
+        sign = -1 if t.kind == "refund" else 1
+        month = f"{t.day:%Y-%m}"
+        cs.by_month[month] = cs.by_month.get(month, 0.0) + sign * amount
+        if t.kind == "refund":
+            cs.refunded += amount
+            refunds.append(t)
+        else:
+            cs.spent += amount
+        for name in t.items or ("(sin nombre)",):
+            share = amount / max(len(t.items), 1)
+            cs.by_game[name] = cs.by_game.get(name, 0.0) + sign * share
+    days = [t.day for t in transactions if t.day]
+    return HistorySummary(
+        count=len(transactions),
+        first=min(days, default=None),
+        last=max(days, default=None),
+        by_currency=by_currency,
+        refunds=refunds,
+        kinds=dict(kinds),
+        unrecognized=unrecognized,
+    )
+
+
+def normalize_title(name: str) -> str:
+    text = _plain(name)
+    text = re.sub(r"[™®©:'’\-–—_!?.,]", " ", text)
+    return " ".join(text.split())
+
+
+def hours_per_money(
+    summary: CurrencySummary, library: dict[str, int], *, top: int = 15
+) -> list[tuple[str, float, float, float | None]]:
+    """(juego, neto pagado, horas, costo por hora) de lo comprado que aparece en la biblioteca.
+    `library` = nombre → minutos jugados. Sin horas no hay costo por hora (None)."""
+    minutes = {normalize_title(n): m for n, m in library.items()}
+    rows = []
+    for name, paid in summary.by_game.items():
+        if paid <= 0 or normalize_title(name) not in minutes:
+            continue
+        hours = minutes[normalize_title(name)] / 60
+        rows.append((name, paid, hours, paid / hours if hours >= 0.1 else None))
+    rows.sort(key=lambda r: (r[3] is not None, -(r[3] or 0), -r[1]))  # sin jugar primero, luego lo más caro por hora
+    return rows[:top]

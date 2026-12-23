@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from types import SimpleNamespace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -16,7 +17,9 @@ from .family import FamilyInsights, build_family
 from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
+from .purchases import hours_per_money, parse_history, summarize
 from .achievements import build_achievements
+from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .ggdeals import BATCH as GGDEALS_BATCH, GGDealsError, fetch_batch as fetch_ggdeals_batch
 from .db import Store, snapshot_key
@@ -33,7 +36,7 @@ from .steam import (
     fetch_reviews,
     fetch_wishlist,
 )
-from .web import build_site, serve
+from .web import build_site
 
 console = Console()
 
@@ -533,9 +536,22 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
 def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     if not _has_data(settings):
         return 1
-    out_dir = _build_web(settings, args)
+    env_path = Path(args.env)
+
+    def rebuild(min_cut: int) -> None:
+        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut}))
+
+    app = WebApp(
+        env_path=env_path,
+        out_dir=Path("."),
+        rebuild=rebuild,
+        default_min_cut=args.min_cut,
+        lan=args.lan,
+        token=os.environ.get("WEB_ADMIN_TOKEN") or None,
+    )
+    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut()}))
     try:
-        serve(out_dir, args.port, open_browser=not args.no_open, lan=args.lan)
+        serve_app(app, args.port, open_browser=not args.no_open)
     except OSError as exc:
         console.print(f"[red]No se pudo usar el puerto {args.port}: {exc}. Probá con --port.[/]")
         return 1
@@ -556,6 +572,74 @@ def cmd_pdf(settings: Settings, args: argparse.Namespace) -> int:
         console.print(f"[red]{exc}[/] Podés abrir {html} en un navegador e imprimirlo como PDF.")
         return 1
     console.print(f"PDF: [bold]{pdf}[/]")
+    return 0
+
+
+def cmd_purchases(settings: Settings, args: argparse.Namespace) -> int:
+    """Resumen del historial de compras de Steam (HTML guardado a mano; todo corre local)."""
+    from rich.table import Table
+
+    path = Path(args.file)
+    if not path.is_file():
+        console.print(f"[red]No encuentro {path}.[/] Guardá la página (Ctrl+S) de Detalles de la cuenta > Ver historial de compras.")
+        return 1
+    transactions = parse_history(path.read_text(encoding="utf-8", errors="replace"))
+    if not transactions:
+        console.print(
+            "[red]No reconocí ninguna transacción en ese archivo.[/] Tiene que ser la página del historial de compras "
+            "guardada como HTML completo, con las transacciones ya cargadas (usá «Cargar más transacciones» antes de guardar)."
+        )
+        return 1
+    summary = summarize(transactions)
+    console.print(
+        f"[bold]{summary.count}[/] transacciones del {summary.first:%d/%m/%Y} al {summary.last:%d/%m/%Y}: "
+        + ", ".join(f"{n} {k}" for k, n in sorted(summary.kinds.items(), key=lambda kv: -kv[1]))
+        if summary.first and summary.last
+        else f"[bold]{summary.count}[/] transacciones (sin fechas reconocibles)."
+    )
+    if summary.unrecognized:
+        console.print(f"[yellow]{len(summary.unrecognized)} fila(s) de compra/reembolso sin fecha o monto legible; no se cuentan.[/]")
+
+    library = {}
+    if settings.db_path.exists():
+        store = Store(settings.db_path)
+        try:
+            members = {m.name.lower(): m.steamid for m in settings.members()}
+            steamid = members.get((args.member or "").lower()) or next(iter(members.values()), None)
+            library = {n or str(a): mins for a, (n, mins) in store.member_libraries().get(steamid, {}).items()}
+        finally:
+            store.close()
+
+    for cs in summary.by_currency.values():
+        net = cs.spent - cs.refunded
+        console.print(f"\n[bold]{cs.currency}[/]: gastado {cs.spent:,.2f} − reembolsado {cs.refunded:,.2f} = [bold]{net:,.2f}[/]")
+        months = Table("Mes", "Neto", title="Por mes", title_justify="left")
+        for month, value in sorted(cs.by_month.items())[-12:]:
+            months.add_row(month, f"{value:,.2f}")
+        console.print(months)
+        games = Table("Juego", "Neto", title="Más gastado por juego", title_justify="left")
+        for name, value in sorted(cs.by_game.items(), key=lambda kv: -kv[1])[:10]:
+            games.add_row(name, f"{value:,.2f}")
+        console.print(games)
+        per_hour = hours_per_money(cs, library) if library else []
+        if per_hour:
+            table = Table("Juego", "Pagado", "Horas", "Por hora", title="Costo por hora (juegos de tu biblioteca)", title_justify="left")
+            for name, paid, hours, cost in per_hour:
+                table.add_row(name, f"{paid:,.2f}", f"{hours:.1f}", "sin jugar" if cost is None else f"{cost:,.2f}")
+            console.print(table)
+    if summary.refunds:
+        console.print(f"\n[bold]{len(summary.refunds)}[/] reembolso(s):")
+        for t in summary.refunds[-10:]:
+            console.print(f"  {t.day:%d/%m/%Y}  {', '.join(t.items) or '—'}  {abs(t.total):,.2f} {t.currency}")
+    if args.csv:
+        import csv
+
+        with open(args.csv, "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(["fecha", "tipo", "items", "total", "moneda", "pago"])
+            for t in transactions:
+                w.writerow([t.day or t.raw_date, t.kind, " | ".join(t.items), t.total, t.currency, t.payment or ""])
+        console.print(f"[dim]CSV: {args.csv}[/]")
     return 0
 
 
@@ -601,6 +685,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_pdf.add_argument("--output", help="ruta del PDF (default reports/resumen_AAAA-MM-DD.pdf)")
     p_pdf.add_argument("--today", help=argparse.SUPPRESS)
     p_pdf.set_defaults(func=cmd_pdf)
+
+    p_buy = sub.add_parser("purchases", help="resume el historial de compras de Steam (HTML guardado)")
+    p_buy.add_argument("file", help="página de Detalles de la cuenta > Historial de compras, guardada como HTML")
+    p_buy.add_argument("--member", help="integrante cuya biblioteca se cruza para el costo por hora (default: el primero)")
+    p_buy.add_argument("--csv", help="guardar las transacciones leídas en un CSV (cuidado: son datos de pago)")
+    p_buy.set_defaults(func=cmd_purchases)
 
     p_cal = sub.add_parser("calendar", help="próximas ofertas estacionales")
     p_cal.set_defaults(func=cmd_calendar)

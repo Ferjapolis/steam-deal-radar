@@ -83,6 +83,16 @@ Register-ScheduledTask -TaskName deal-radar-sync -Action $a -Trigger $t -Setting
 
 Cada corrida suma una foto del precio: con el tiempo es tu propio historial de Steam Argentina. Para quitarla: `Unregister-ScheduledTask deal-radar-sync`.
 
+## Historial de compras
+
+Steam no tiene API para compras ni reembolsos, así que el programa lee la página que guardás vos (nunca pide tu usuario, contraseña ni cookies):
+
+1. En Steam: cuenta > *Detalles de la cuenta* > *Ver historial de compras*; tocá *Cargar más transacciones* hasta que estén todas.
+2. Guardala como HTML (Ctrl+S, «Página web, completa») **fuera del repo**: tiene datos de pago.
+3. `uv run deal-radar purchases ruta\historial.html [--member Fer] [--csv salida.csv]`
+
+Muestra gasto neto (compras − reembolsos) por moneda y por mes, lo más gastado por juego, los reembolsos y, con la biblioteca ya sincronizada, el **costo por hora** de lo que pagaste (los pagados y sin jugar salen primero). Los fondeos de cartera no cuentan como gasto. Entiende español e inglés; si Steam cambia la estructura de la página, avisa que no reconoció nada en vez de inventar números.
+
 ## Grupo familiar
 
 Para cruzar lo que desea cada integrante con lo que el grupo ya tiene:
