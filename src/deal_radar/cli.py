@@ -17,7 +17,8 @@ from .family import FamilyInsights, build_family
 from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
-from .purchases import hours_per_money, parse_history, summarize
+from .purchases import hours_per_money, load_json, read_history, summarize
+from .purchases_import import clean, purchases_dir, to_doc, write_doc
 from .achievements import build_achievements
 from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
 from .purchases_fx import to_pesos, web_payload
@@ -58,6 +59,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         with make_client() as http:
             if not _sync_family(store, http, settings, now):
                 return 1
+            _sync_purchases(store, settings)
 
             if not settings.itad_api_key:
                 _sync_store_prices(store, http, settings.country)
@@ -500,7 +502,10 @@ def _purchases_payload(store: Store, settings: Settings, path_text: str, fx_kind
     path = Path(path_text)
     if not path.is_file():
         return {"error": f"No encuentro el archivo {path}."}
-    transactions = parse_history(path.read_text(encoding="utf-8", errors="replace"))
+    try:
+        transactions, _ = read_history(path)
+    except ValueError as exc:
+        return {"error": str(exc)}
     if not transactions:
         return {"error": "No reconocí ninguna transacción: tiene que ser la página del historial de compras guardada como HTML completo."}
     summary = summarize(transactions)
@@ -603,21 +608,115 @@ def cmd_pdf(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _sync_purchases(store: Store, settings: Settings) -> None:
+    """Carga a la base los historiales de compras de `data/purchases/<steamID>.json` (los deja
+    `deal-radar import-purchases`). Cada archivo reemplaza lo guardado de ese integrante."""
+    directory = purchases_dir(settings.db_path)
+    if not directory.is_dir():
+        return
+    members = {m.steamid: m.name for m in settings.members()}
+    for path in sorted(directory.glob("*.json")):
+        name = members.get(path.stem)
+        if name is None:
+            console.print(f"[yellow]{path.name}: no corresponde a ningún integrante (el archivo se llama como su SteamID); se ignora.[/]")
+            continue
+        try:
+            transactions, _ = load_json(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            console.print(f"[yellow]Compras de {name}: {path.name} no se pudo leer ({exc}); se conserva lo guardado antes.[/]")
+            continue
+        store.replace_purchases(path.stem, transactions)
+        console.print(f"Compras de {name}: [bold]{len(transactions)}[/] movimientos.")
+
+
+def _member_by_name(settings: Settings, name: str | None):
+    members = settings.members()
+    if name:
+        return next((m for m in members if m.name.lower() == name.lower()), None)
+    return members[0] if len(members) == 1 else None
+
+
+def cmd_import_purchases(settings: Settings, args: argparse.Namespace) -> int:
+    """Pasa un historial de compras (HTML de Steam o planilla .xlsx) a data/purchases/<steamID>.json."""
+    path = Path(args.file)
+    if not path.is_file():
+        console.print(f"[red]No encuentro {path}.[/]")
+        return 1
+    try:
+        transactions, file_member = read_history(path)
+    except (ValueError, OSError) as exc:
+        console.print(f"[red]No pude leer el archivo: {exc}[/]")
+        return 1
+    if not transactions:
+        console.print("[red]No reconocí ninguna transacción.[/] Tiene que ser la página del historial de compras de Steam (HTML completo) o una planilla con sus columnas.")
+        return 1
+    wanted = args.member or file_member
+    member = _member_by_name(settings, wanted)
+    if member is None:
+        names = ", ".join(m.name for m in settings.members())
+        console.print(f"[red]{'No conozco al integrante «' + wanted + '»' if wanted else 'Falta --member'}.[/] Integrantes: {names}.")
+        return 1
+    transactions = [clean(t) for t in transactions]
+    try:
+        out, before = write_doc(purchases_dir(settings.db_path), member.steamid, to_doc(transactions, member.name, member.steamid), force=args.force)
+    except ValueError as exc:
+        console.print(f"[red]{exc}[/]")
+        return 1
+    days = [t.day for t in transactions if t.day]
+    span = f" del {min(days):%d/%m/%Y} al {max(days):%d/%m/%Y}" if days else ""
+    console.print(
+        f"{member.name}: [bold]{len(transactions)}[/] transacciones{span} -> [bold]{out}[/]"
+        + (f" (reemplaza {before})" if before is not None else "")
+    )
+    console.print("[dim]Corré `deal-radar sync` para cargarlas a la base. El archivo no lleva dígitos de tarjeta, pero sí montos: no lo subas.[/]")
+    return 0
+
+
+def _load_purchases(settings: Settings, args: argparse.Namespace):
+    """(transacciones, nombre del integrante) desde el archivo dado o, sin archivo, desde la base
+    (lo que cargó el último sync). None si no se pudo, avisando por qué."""
+    if args.file:
+        path = Path(args.file)
+        if not path.is_file():
+            console.print(f"[red]No encuentro {path}.[/] Guardá la página del historial de compras de Steam como HTML, o pasá un .xlsx o .json.")
+            return None
+        try:
+            transactions, file_member = read_history(path)
+        except (ValueError, OSError) as exc:
+            console.print(f"[red]No pude leer el archivo: {exc}[/]")
+            return None
+        if not transactions:
+            console.print("[red]No reconocí ninguna transacción en ese archivo.[/] Tiene que ser la página del historial de compras guardada como HTML completo (con «Cargar más transacciones» antes de guardar), una planilla o un .json transcripto.")
+            return None
+        return transactions, args.member or file_member
+    member = _member_by_name(settings, args.member) or settings.members()[0]
+    if args.member and member.name.lower() != args.member.lower():
+        console.print(f"[red]No conozco al integrante «{args.member}».[/]")
+        return None
+    transactions = []
+    if settings.db_path.exists():
+        store = Store(settings.db_path)
+        try:
+            transactions = store.purchases(member.steamid)
+        finally:
+            store.close()
+    if not transactions:
+        console.print(
+            f"[red]No hay compras guardadas de {member.name}.[/] Pasá un archivo, o importalo con "
+            f"`deal-radar import-purchases <archivo> --member {member.name}` y corré `deal-radar sync`."
+        )
+        return None
+    return transactions, member.name
+
+
 def cmd_purchases(settings: Settings, args: argparse.Namespace) -> int:
     """Resumen del historial de compras de Steam (HTML guardado a mano; todo corre local)."""
     from rich.table import Table
 
-    path = Path(args.file)
-    if not path.is_file():
-        console.print(f"[red]No encuentro {path}.[/] Guardá la página (Ctrl+S) de Detalles de la cuenta > Ver historial de compras.")
+    loaded = _load_purchases(settings, args)
+    if loaded is None:
         return 1
-    transactions = parse_history(path.read_text(encoding="utf-8", errors="replace"))
-    if not transactions:
-        console.print(
-            "[red]No reconocí ninguna transacción en ese archivo.[/] Tiene que ser la página del historial de compras "
-            "guardada como HTML completo, con las transacciones ya cargadas (usá «Cargar más transacciones» antes de guardar)."
-        )
-        return 1
+    transactions, file_member = loaded
     summary = summarize(transactions)
     console.print(
         f"[bold]{summary.count}[/] transacciones del {summary.first:%d/%m/%Y} al {summary.last:%d/%m/%Y}: "
@@ -633,7 +732,7 @@ def cmd_purchases(settings: Settings, args: argparse.Namespace) -> int:
         store = Store(settings.db_path)
         try:
             members = {m.name.lower(): m.steamid for m in settings.members()}
-            steamid = members.get((args.member or "").lower()) or next(iter(members.values()), None)
+            steamid = members.get((args.member or file_member or "").lower()) or next(iter(members.values()), None)
             library = {n or str(a): mins for a, (n, mins) in store.member_libraries().get(steamid, {}).items()}
         finally:
             store.close()
@@ -713,14 +812,10 @@ def cmd_invested(settings: Settings, args: argparse.Namespace) -> int:
     Queda en un archivo local de `reports/` (git lo ignora): no pasa por la web, que puede abrirse a la red."""
     import webbrowser
 
-    path = Path(args.file)
-    if not path.is_file():
-        console.print(f"[red]No encuentro {path}.[/] Guardá la página del historial de compras de Steam como HTML.")
+    loaded = _load_purchases(settings, args)
+    if loaded is None:
         return 1
-    transactions = parse_history(path.read_text(encoding="utf-8", errors="replace"))
-    if not transactions:
-        console.print("[red]No reconocí ninguna transacción en ese archivo.[/] Probá primero con: deal-radar purchases <archivo>")
-        return 1
+    transactions, file_member = loaded
     kind = args.dolar
     series = load_history(kind, settings.db_path.parent, utcnow(), make_client)
     if not series:
@@ -742,7 +837,7 @@ def cmd_invested(settings: Settings, args: argparse.Namespace) -> int:
             store.close()
     else:
         console.print("[yellow]Sin base de datos: la página mostrará solo las compras (corré sync para ver bibliotecas y familia).[/]")
-    me = args.member or settings.members()[0].name
+    me = args.member or file_member or settings.members()[0].name
     data = build_investment(
         transactions=transactions, series=series, rate_now=rate_now, libraries=libraries, members=members,
         prices=prices, details=details, me=me, fx_label=FX_LABELS[kind], today=date.today(),
@@ -806,16 +901,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_pdf.add_argument("--today", help=argparse.SUPPRESS)
     p_pdf.set_defaults(func=cmd_pdf)
 
-    p_buy = sub.add_parser("purchases", help="resume el historial de compras de Steam (HTML guardado)")
-    p_buy.add_argument("file", help="página de Detalles de la cuenta > Historial de compras, guardada como HTML")
+    p_imp = sub.add_parser("import-purchases", help="pasa un historial de compras (HTML de Steam o planilla .xlsx) a data/purchases/<steamID>.json")
+    p_imp.add_argument("file", help="historial de compras de Steam: la página guardada como HTML o una planilla .xlsx")
+    p_imp.add_argument("--member", help="integrante de quien es el historial (nombre en family.toml)")
+    p_imp.add_argument("--force", action="store_true", help="reemplazar el archivo guardado aunque el nuevo tenga menos transacciones")
+    p_imp.set_defaults(func=cmd_import_purchases)
+
+    p_buy = sub.add_parser("purchases", help="resume el historial de compras de Steam (HTML, .xlsx, .json o lo guardado por el sync)")
+    p_buy.add_argument("file", nargs="?", help="historial de compras (HTML guardado, .xlsx o .json); sin archivo usa lo que cargó el sync del integrante")
     p_buy.add_argument("--dolar", choices=[*FX_KINDS, "none"], default="bolsa",
                        help="cotización para pasar las compras a pesos al dólar de cada día (default bolsa = MEP; none = no convertir)")
-    p_buy.add_argument("--member", help="integrante cuya biblioteca se cruza para el costo por hora (default: el primero)")
+    p_buy.add_argument("--member", help="integrante cuya biblioteca se cruza para el costo por hora (default: el del JSON, si lo trae; si no, el primero)")
     p_buy.add_argument("--csv", help="guardar las transacciones leídas en un CSV (cuidado: son datos de pago)")
     p_buy.set_defaults(func=cmd_purchases)
 
     p_inv = sub.add_parser("invested", help="página con lo invertido: compras, biblioteca y aporte a la familia (US$ y pesos)")
-    p_inv.add_argument("file", help="historial de compras de Steam guardado como HTML")
+    p_inv.add_argument("file", nargs="?", help="historial de compras (HTML guardado, .xlsx o .json); sin archivo usa lo que cargó el sync del integrante")
     p_inv.add_argument("--member", help="integrante cuya biblioteca es la tuya (default: el primero)")
     p_inv.add_argument("--dolar", choices=FX_KINDS, default="bolsa", help="cotización para pasar a pesos (default bolsa = MEP)")
     p_inv.add_argument("--out", default="reports/inversion.html", help="archivo de salida (default reports/inversion.html)")

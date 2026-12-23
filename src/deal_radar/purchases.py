@@ -9,12 +9,14 @@ Si Steam la cambia, `parse_history` devuelve una lista vacía en vez de inventar
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from html.parser import HTMLParser
+from pathlib import Path
 
 MONTHS = {
     "ene": 1, "jan": 1, "feb": 2, "mar": 3, "abr": 4, "apr": 4, "may": 5, "jun": 6,
@@ -47,8 +49,10 @@ class Transaction:
     raw_type: str
     total: float | None  # None = sin monto (p. ej. "Gratis" o texto no reconocido)
     currency: str | None
-    payment: str | None = None
+    payment: str | None = None  # medio de pago, sin dígitos de tarjeta (ver `payment_kind`)
     wallet_change: float | None = None
+    list_price: float | None = None  # precio de lista en US$ cuando la fila trae descuento
+    discount_pct: int | None = None
 
 
 # --- lectura del HTML ----------------------------------------------------------
@@ -117,9 +121,61 @@ def parse_history(html: str) -> list[Transaction]:
         head, from_type = split_type(raw_type)
         result.append(
             Transaction(parse_date(raw_date), raw_date, items, classify(raw_type, items), head,
-                        total, currency, payment or from_type, change)
+                        total, currency, next((x for x in (payment, from_type) if payment_kind(x)), payment or from_type), change)
         )
     return result
+
+
+KINDS = ("purchase", "gift", "ingame", "refund", "wallet", "market", "other")
+
+
+def load_json(text: str) -> tuple[list[Transaction], str | None]:
+    """Historial transcripto a mano (por ejemplo desde una planilla): un JSON
+    `{"member": "Feli", "transactions": [{"date": "2026-12-16", "kind": "purchase", "items": [...],
+    "total": 3.96, "currency": "USD", ...}]}`. `total` va siempre en positivo: lo que lo vuelve resta es
+    `kind: "refund"`. Cada fila es una transacción real: no se descartan repetidas, aunque tengan el mismo
+    monto el mismo día. Devuelve (transacciones, integrante o None)."""
+    try:
+        doc = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"El JSON no es válido: {exc}") from exc
+    rows = doc.get("transactions") if isinstance(doc, dict) else doc
+    if not isinstance(rows, list):
+        raise ValueError("Falta la lista «transactions».")
+    result = []
+    for i, r in enumerate(rows, 1):
+        where = f"transacción {i}"
+        try:
+            day = date.fromisoformat(r["date"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError(f"{where}: «date» tiene que ser AAAA-MM-DD.") from None
+        if r.get("kind") not in KINDS:
+            raise ValueError(f"{where}: «kind» tiene que ser uno de {', '.join(KINDS)}.")
+        total = r.get("total")
+        if total is not None and not isinstance(total, (int, float)):
+            raise ValueError(f"{where}: «total» tiene que ser un número (positivo) o null.")
+        items = r.get("items") or []
+        if not isinstance(items, list) or not all(isinstance(x, str) for x in items):
+            raise ValueError(f"{where}: «items» tiene que ser una lista de textos.")
+        result.append(
+            Transaction(day, r["date"], tuple(items), r["kind"], r.get("type") or r["kind"],
+                        None if total is None else float(total), r.get("currency"), r.get("payment"),
+                        r.get("wallet_change"), r.get("list_price"), r.get("discount_pct"))
+        )
+    member = doc.get("member") if isinstance(doc, dict) else None
+    return result, member if isinstance(member, str) else None
+
+
+def read_history(path: Path) -> tuple[list[Transaction], str | None]:
+    """El historial de un archivo: la página HTML guardada de Steam, una planilla `.xlsx` o un `.json` transcripto."""
+    if path.suffix.lower() in (".xlsx", ".xlsm"):
+        from .purchases_import import from_xlsx
+
+        return from_xlsx(path), None
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.suffix.lower() == ".json":
+        return load_json(text)
+    return parse_history(text), None
 
 
 def classify(raw_type: str, items: tuple[str, ...] = ()) -> str:
@@ -129,7 +185,26 @@ def classify(raw_type: str, items: tuple[str, ...] = ()) -> str:
     for heads, kind in HEADS:
         if any(text.startswith(h) for h in heads):
             return kind
+    if re.search(r"\b(mercado|market)\b", text):  # «7 transacciones del Mercado»: empieza con un número
+        return "market"
     return "other"
+
+
+def payment_kind(text: str | None) -> str | None:
+    """Medio de pago sin datos de la tarjeta: cartera, tarjeta, mixto (las dos), clave o None.
+    «Visa **10» pasa a «tarjeta»: los dígitos no se guardan en ningún lado."""
+    plain = _plain(text or "")
+    if plain in ("cartera", "tarjeta", "mixto", "clave"):  # ya categorizado: idempotente
+        return plain
+    wallet = bool(re.search(r"cartera|wallet", plain))
+    card = bool(re.search(r"visa|master ?card|amex|american express|tarjeta|credit card|debit|paypal", plain))
+    if wallet and card:
+        return "mixto"
+    if wallet:
+        return "cartera"
+    if card:
+        return "tarjeta"
+    return "clave" if re.search(r"clave|product key|key", plain) else None
 
 
 def split_type(raw_type: str) -> tuple[str, str | None]:

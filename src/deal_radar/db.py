@@ -87,6 +87,22 @@ CREATE TABLE IF NOT EXISTS game_details (
     fetched_at TIMESTAMP NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS purchase_history (
+    steamid       VARCHAR NOT NULL,
+    seq           INTEGER NOT NULL,  -- orden del archivo; las filas repetidas son compras reales
+    day           DATE,
+    kind          VARCHAR NOT NULL,
+    raw_type      VARCHAR,
+    items         VARCHAR NOT NULL,  -- JSON
+    total         DOUBLE,
+    currency      VARCHAR,
+    payment       VARCHAR,           -- categoría (cartera/tarjeta/mixto/clave), nunca dígitos de tarjeta
+    wallet_change DOUBLE,
+    list_price    DOUBLE,
+    discount_pct  INTEGER,
+    PRIMARY KEY (steamid, seq)
+);
+
 CREATE TABLE IF NOT EXISTS external_data (
     appid      INTEGER   NOT NULL,
     source     VARCHAR   NOT NULL,  -- 'reviews' | 'cheapshark'
@@ -161,7 +177,7 @@ class Store:
         """Deja solo a estos integrantes (steamid, nombre) y borra los datos de los demás."""
         ids = [m[0] for m in members]
         self.con.execute("BEGIN")
-        for table in ("members", "member_wishlist", "member_library"):
+        for table in ("members", "member_wishlist", "member_library", "purchase_history"):
             self.con.execute(f"DELETE FROM {table} WHERE steamid NOT IN (SELECT unnest(?))", [ids])
         for steamid, name in members:
             self.con.execute(
@@ -332,6 +348,34 @@ class Store:
     def details(self) -> dict[int, dict]:
         rows = self.con.execute("SELECT appid, details FROM game_details").fetchall()
         return {appid: json.loads(raw) for appid, raw in rows}
+
+    def replace_purchases(self, steamid: str, transactions: list) -> None:
+        """Deja el historial de compras de un integrante igual al archivo (se reemplaza entero)."""
+        self.con.execute("BEGIN")
+        self.con.execute("DELETE FROM purchase_history WHERE steamid = ?", [steamid])
+        for seq, t in enumerate(transactions):
+            self.con.execute(
+                "INSERT INTO purchase_history VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [steamid, seq, t.day, t.kind, t.raw_type, json.dumps(list(t.items), ensure_ascii=False),
+                 t.total, t.currency, t.payment, t.wallet_change, t.list_price, t.discount_pct],
+            )
+        self.con.execute("COMMIT")
+
+    def purchases(self, steamid: str) -> list:
+        from .purchases import Transaction
+
+        rows = self.con.execute(
+            """
+            SELECT day, kind, raw_type, items, total, currency, payment, wallet_change, list_price, discount_pct
+            FROM purchase_history WHERE steamid = ? ORDER BY seq
+            """,
+            [steamid],
+        ).fetchall()
+        return [
+            Transaction(r[0], r[0].isoformat() if r[0] else "", tuple(json.loads(r[3])), r[1], r[2] or r[1],
+                        r[4], r[5], r[6], r[7], r[8], r[9])
+            for r in rows
+        ]
 
     def save_external(self, appid: int, source: str, data: dict, now: datetime | None = None) -> None:
         now = now or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)

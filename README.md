@@ -97,6 +97,35 @@ Lo gastado en USD también se muestra **en pesos al dólar de cada día de compr
 
 **En la web:** en *Ajustes → Historial de compras* pegá la ruta del HTML y aparece la pestaña **Compras** (neto en USD, en ARS y en pesos del momento, por mes, lo más gastado, costo por hora y reembolsos). El archivo se lee en tu PC al armar el resumen y no se copia; a `data.json` solo llegan totales, sin medio de pago. Ojo: con `web --lan` esos totales los puede ver cualquiera de tu red, igual que el resto de la página.
 
+#### Un historial por integrante: `data/purchases/<steamID>.json`
+
+Para cada persona del grupo, pasá su historial (la página de Steam guardada como HTML **o** ese mismo historial pegado en una planilla `.xlsx`) por el importador, y después corré `sync`:
+
+```bash
+uv run deal-radar import-purchases ruta\historial.html --member Fer    # o ...\planilla.xlsx --member Feli
+uv run deal-radar sync                                              # carga todos los data/purchases/*.json a la base
+uv run deal-radar purchases --member Feli                           # sin archivo: usa lo que cargó el sync
+uv run deal-radar invested --member Feli
+```
+
+- El importador escribe `data/purchases/<steamID>.json` (git lo ignora) con el SteamID del integrante de `family.toml`. **Sin dígitos de tarjeta** (el medio de pago queda como `cartera`, `tarjeta`, `mixto` o `clave`) y sin los nombres de a quién regalaste. Si ya había uno, deja el anterior en `.json.bak`, y frena si el nuevo tiene menos transacciones (seguro faltó «Cargar más transacciones»; `--force` lo reemplaza igual).
+- La planilla se lee por los títulos de sus columnas (Fecha, Artículos, Tipo, Precio, Total y, bajo Cartera, Cambio). El «+» que una planilla se come al pegar (`=+$3.16 USD`) se recupera.
+- `sync` reemplaza en la base el historial de cada integrante con su archivo (uno ilegible no pisa lo guardado). Los archivos que no se llaman como el SteamID de alguien se ignoran con un aviso.
+- **Cada fila es una transacción real**: las repetidas (mismo juego, mismo monto, mismo día) no se descartan.
+- También podés pasar el archivo directo (`purchases ruta`, `invested ruta`; HTML, `.xlsx` o `.json`) sin pasar por la base.
+
+Formato del JSON (se puede editar a mano):
+
+```json
+{"member": "Feli", "steamid": "7656...", "transactions": [
+  {"date": "2026-12-16", "kind": "ingame", "items": ["Counter-Strike 2"], "total": 3.96, "currency": "USD",
+   "payment": "cartera", "wallet_change": -3.96},
+  {"date": "2026-12-11", "kind": "refund", "items": ["Sifu"], "total": 4.74, "currency": "USD"}
+]}
+```
+
+`kind`: `purchase`, `gift`, `ingame`, `refund`, `wallet` (canje de crédito: no es gasto), `market` (Mercado de la comunidad: no es gasto en juegos) u `other`. `total` va siempre en positivo; lo que resta es `kind: "refund"`. Opcionales: `type`, `payment`, `wallet_change` (con su signo), `list_price` y `discount_pct`.
+
 ### Lo invertido: compras, biblioteca y aporte a la familia
 
 ```bash

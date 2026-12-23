@@ -368,9 +368,17 @@ def test_family_sync_and_web(tmp_path, monkeypatch):
     for key in ("ITAD_API_KEY", "STEAM_ID64", "STEAM_API_KEY", "COUNTRY", "DB_PATH", "CALENDAR_PATH", "FAMILY_PATH"):
         monkeypatch.delenv(key, raising=False)
 
+    # historial de compras transcripto (data/purchases/<steamID>.json): el sync lo carga a la base
+    (tmp_path / "purchases").mkdir()
+    (tmp_path / "purchases" / "76561190000000001.json").write_text(json.dumps({"transactions": [
+        {"date": "2025-02-15", "kind": "ingame", "items": ["Capsula"], "total": 0.25, "currency": "USD"},
+        {"date": "2025-02-15", "kind": "ingame", "items": ["Capsula"], "total": 0.25, "currency": "USD"},
+    ]}), encoding="utf-8")
     assert cli.main(["--env", str(env), "sync"]) == 0
     store = Store(tmp_path / "radar.duckdb")
     assert sorted(g.appid for g in store.wishlist_games()) == [20, 30]  # wishlist conjunta
+    assert [t.total for t in store.purchases("76561190000000001")] == [0.25, 0.25]  # las repetidas no se pierden
+    assert store.purchases("76561190000000002") == []
     assert set(store.member_libraries()) == {"76561190000000001"}  # la de Ana está oculta
     assert store.app_infos()[20].franchise == "Portal"
     store.close()

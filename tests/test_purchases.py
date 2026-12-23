@@ -124,3 +124,54 @@ def test_purchases_command(tmp_path, monkeypatch, capsys):
     (tmp_path / "vacio.html").write_text("<html></html>", encoding="utf-8")
     assert cli.main(["--env", str(env), "purchases", str(tmp_path / "vacio.html")]) == 1
     assert cli.main(["--env", str(env), "purchases", str(tmp_path / "no-existe.html")]) == 1
+
+
+# --- historial transcripto a JSON ------------------------------------------------------------------
+
+import json
+
+import pytest
+
+from deal_radar.purchases import load_json, read_history
+
+JSON_DOC = {
+    "member": "Feli",
+    "transactions": [
+        {"date": "2026-12-16", "kind": "ingame", "type": "Compra en un juego", "items": ["CS2 capsula"], "total": 3.96, "currency": "USD", "payment": "cartera", "wallet_change": -3.96},
+        {"date": "2026-12-11", "kind": "refund", "items": ["Sifu"], "total": 4.74, "currency": "USD", "wallet_change": 4.74},
+        {"date": "2025-02-15", "kind": "ingame", "items": ["Capsula"], "total": 0.25, "currency": "USD"},
+        {"date": "2025-02-15", "kind": "ingame", "items": ["Capsula"], "total": 0.25, "currency": "USD"},  # mismo monto, mismo día
+        {"date": "2025-02-21", "kind": "wallet", "items": ["$20.00 USD de crédito de la Cartera comprados"], "total": 20.0, "currency": "USD"},
+        {"date": "2022-05-27", "kind": "purchase", "items": ["Mortal Kombat 11"], "total": 1199.0, "currency": "ARS"},
+    ],
+}
+
+
+def test_load_json_keeps_every_row_and_nets_refunds():
+    rows, member = load_json(json.dumps(JSON_DOC))
+    assert member == "Feli" and len(rows) == 6  # las repetidas no se descartan: son compras reales
+    s = summarize(rows)
+    usd = s.by_currency["USD"]
+    assert round(usd.spent, 2) == 4.46 and usd.refunded == 4.74 and usd.topups == 20.0
+    assert s.by_currency["ARS"].spent == 1199.0
+    assert rows[1].kind == "refund" and rows[1].wallet_change == 4.74
+
+
+def test_load_json_rejects_bad_rows_with_the_row_number():
+    for bad, message in [
+        ({"transactions": [{"date": "16/12/2026", "kind": "purchase"}]}, "transacción 1: «date»"),
+        ({"transactions": [{"date": "2026-12-16", "kind": "compra"}]}, "«kind»"),
+        ({"transactions": [{"date": "2026-12-16", "kind": "purchase", "total": "3,96"}]}, "«total»"),
+        ({"nada": []}, "transactions"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            load_json(json.dumps(bad))
+    with pytest.raises(ValueError, match="no es válido"):
+        load_json("{")
+
+
+def test_read_history_picks_the_format_by_extension(tmp_path):
+    (tmp_path / "f.json").write_text(json.dumps(JSON_DOC), encoding="utf-8")
+    (tmp_path / "h.html").write_text(PAGE, encoding="utf-8")
+    assert read_history(tmp_path / "f.json")[1] == "Feli" and len(read_history(tmp_path / "f.json")[0]) == 6
+    assert read_history(tmp_path / "h.html")[1] is None and len(read_history(tmp_path / "h.html")[0]) == 6
