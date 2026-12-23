@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 
 import httpx
 import pytest
@@ -473,6 +473,57 @@ def test_ggdeals_sync_stores_and_wins_over_cheapshark(tmp_path):
     assert lows[2] == (3.0, None, "CheapShark", 10.0)  # sin dato de GG.deals: CheapShark (lista de sus ofertas)
     # dentro de los 7 días no vuelve a consultar
     cli._sync_ggdeals(store, httpx.Client(transport=httpx.MockTransport(lambda r: 1 / 0)), "buena", [1, 2], datetime(2026, 1, 3))
+    store.close()
+
+
+def test_ggdeals_saves_each_batch_and_keeps_them_when_a_later_one_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(cli, "console", Console(width=250, force_terminal=False))
+    store = Store(tmp_path / "x.duckdb")
+    calls = []
+
+    def handler(request):
+        if request.url.host == "store.steampowered.com":
+            return httpx.Response(200, json={})
+        calls.append(request.url.params["ids"])
+        if len(calls) == 2:
+            return httpx.Response(200, json={"success": False, "data": {"message": "rate limit"}})
+        return ggdeals_handler(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    appids = [1] + list(range(1000, 1230))  # 231 juegos = 3 lotes
+    cli._sync_ggdeals(store, client, "buena", appids, datetime(2026, 1, 1))
+    saved = store.external("ggdeals")
+    assert len(calls) == 2 and len(saved) == 100  # el lote 1 quedó guardado; el 2 (rechazado) y el 3, no
+    assert 1 in saved and all(a not in saved for a in appids[100:])
+    store.close()
+
+
+def test_ggdeals_200_without_result_is_not_cached_as_unknown(tmp_path, monkeypatch):
+    import pytest
+    from deal_radar.ggdeals import GGDealsError, fetch_batch
+
+    monkeypatch.setattr(cli, "console", Console(width=250, force_terminal=False))
+    for body in ({"success": False, "data": {"message": "rate limit"}}, {"success": True, "data": None}, []):
+        client = httpx.Client(transport=httpx.MockTransport(lambda r, b=body: httpx.Response(200, json=b)))
+        with pytest.raises(GGDealsError):
+            fetch_batch(client, "buena", [1])
+        store = Store(tmp_path / f"{abs(hash(str(body)))}.duckdb")
+        cli._sync_ggdeals(store, client, "buena", [1, 2], datetime(2026, 1, 1))
+        assert store.external("ggdeals") == {}
+        store.close()
+
+
+def test_known_lows_keep_cheapshark_date_only_for_the_same_minimum(tmp_path):
+    store = Store(tmp_path / "x.duckdb")
+    deals = [{"store": "Steam", "is_steam": True, "price": 5.0, "retail": 10.0, "cut": 50, "deal_id": "x"}]
+    at = int(datetime(2023, 5, 1, tzinfo=timezone.utc).timestamp())
+    store.save_external(1, "cheapshark", {"game_id": "9", "lowest_ever": 2.5, "lowest_ever_at": at, "deals": deals})
+    store.save_external(2, "cheapshark", {"game_id": "8", "lowest_ever": 1.0, "lowest_ever_at": at, "deals": deals})
+    for appid in (1, 2):
+        store.save_external(appid, "ggdeals", {"retail_low": 2.5, "us_regular": 10.0})
+    lows = cli._known_lows(store)
+    assert lows[1] == (2.5, date(2023, 5, 1), "GG.deals", 10.0)  # es el mismo mínimo: conserva la fecha
+    assert lows[2] == (2.5, None, "GG.deals", 10.0)  # CheapShark tiene otro (con key shops): sin fecha
     store.close()
 
 

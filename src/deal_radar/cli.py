@@ -18,7 +18,7 @@ from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .achievements import build_achievements
 from .cheapshark import fetch_game, fetch_stores, lookup_game
-from .ggdeals import fetch_prices as fetch_ggdeals
+from .ggdeals import BATCH as GGDEALS_BATCH, GGDealsError, fetch_batch as fetch_ggdeals_batch
 from .db import Store, snapshot_key
 from . import http as http_mod
 from .http import make_client
@@ -296,28 +296,41 @@ def _sync_ggdeals(store: Store, http: httpx.Client, key: str, appids: list[int],
     ]
     if not pending:
         return
-    try:
-        with console.status(f"Consultando GG.deals ({len(pending)} juegos)..."):
-            found = fetch_ggdeals(http, key, pending)
-    except httpx.HTTPStatusError as exc:
-        code = exc.response.status_code
-        hint = " Revisá GGDEALS_API_KEY y que hayas confirmado el email de tu cuenta." if code in (400, 401, 403) else ""
-        console.print(f"[yellow]GG.deals respondió {code}; se sigue sin esa fuente.{hint}[/]")
-        return
-    except httpx.HTTPError:
-        console.print("[yellow]GG.deals no respondió; se reintenta en el próximo sync.[/]")
-        return
-    try:  # precio de lista de EE. UU.: sin él el mínimo no se puede trasladar a otro país
-        us_lists = fetch_prices(http, list(found), "US")
-    except httpx.HTTPError:
-        console.print("[yellow]Steam cortó las consultas de precios de EE. UU.; GG.deals se reintenta en el próximo sync.[/]")
-        return
-    for appid in pending:  # {} = GG.deals no lo conoce; se reintenta en 7 días
-        data = dict(found.get(appid, {}))
-        if data and appid in us_lists:
-            data["us_regular"] = us_lists[appid].regular
-        store.save_external(appid, "ggdeals", data, now)
-    console.print(f"GG.deals: mínimo histórico de [bold]{len(found)}[/] de {len(pending)} juegos.")
+    done = with_low = 0
+    for i in range(0, len(pending), GGDEALS_BATCH):  # cada lote se guarda al llegar: si uno falla no se pierde lo anterior
+        batch = pending[i : i + GGDEALS_BATCH]
+        try:
+            with console.status(f"Consultando GG.deals ({done}/{len(pending)})..."):
+                found = fetch_ggdeals_batch(http, key, batch)
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            hint = " Revisá GGDEALS_API_KEY y que hayas confirmado el email de tu cuenta." if code in (400, 401, 403) else ""
+            console.print(f"[yellow]GG.deals respondió {code}; se sigue sin esa fuente.{hint}[/]")
+            break
+        except GGDealsError as exc:  # 200 sin resultado: no se guarda nada para no darlo por "desconocido"
+            console.print(f"[yellow]GG.deals rechazó la consulta ({exc}); se reintenta en el próximo sync.[/]")
+            break
+        except httpx.HTTPError:
+            console.print("[yellow]GG.deals no respondió; se reintenta en el próximo sync.[/]")
+            break
+        try:  # precio de lista de EE. UU.: sin él el mínimo no se puede trasladar a otro país
+            us_lists = fetch_prices(http, list(found), "US")
+        except httpx.HTTPError:
+            console.print("[yellow]Steam cortó las consultas de precios de EE. UU.; GG.deals se reintenta en el próximo sync.[/]")
+            break
+        for appid in batch:  # {} = GG.deals no lo conoce; se reintenta en 7 días
+            data = dict(found.get(appid, {}))
+            if data and appid in us_lists:
+                data["us_regular"] = us_lists[appid].regular
+            store.save_external(appid, "ggdeals", data, now)
+        done += len(batch)
+        with_low += len(found)
+    if done:
+        left = len(pending) - done
+        console.print(
+            f"GG.deals: mínimo histórico de [bold]{with_low}[/] de {done} juegos"
+            + (f" ({left} pendientes para el próximo sync)." if left else ".")
+        )
 
 
 def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:
@@ -363,7 +376,10 @@ def _known_lows(store: Store) -> dict[int, tuple[float, date | None, str, float]
             lows[appid] = (*low, "CheapShark", retail)
     for appid, (data, _) in store.external("ggdeals").items():
         if data.get("retail_low") and data.get("us_regular"):
-            lows[appid] = (data["retail_low"], None, "GG.deals", data["us_regular"])
+            low = data["retail_low"]
+            other = lows.get(appid)  # la fecha de CheapShark vale solo si es el mismo mínimo
+            same = other is not None and abs(other[0] - low) <= max(0.01, 0.01 * low)
+            lows[appid] = (low, other[1] if same else None, "GG.deals", data["us_regular"])
     return lows
 
 
@@ -481,7 +497,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         reviews = {a: d for a, (d, _) in store.external("reviews").items()}
         shops = {a: d for a, (d, _) in store.external("cheapshark").items()}
         for appid, (gg, _) in store.external("ggdeals").items():
-            if gg.get("retail_low"):  # se suma a lo de CheapShark (o lo reemplaza si no hay)
+            if gg.get("retail_low"):  # se suma a lo de CheapShark; la web muestra los dos mínimos
                 shops[appid] = {**shops.get(appid, {}), "official_low": gg["retail_low"], "gg_url": gg.get("url")}
         family = _family_insights(store)
         history = _history(store, settings, reports, today)

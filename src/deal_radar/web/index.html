@@ -345,10 +345,13 @@
         const chip = el(s.gg_url ? "a" : "span", `Mínimo histórico en EE. UU. (tiendas oficiales) US$${s.official_low.toFixed(2)}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip");
         if (s.gg_url?.startsWith("https://gg.deals/")) Object.assign(chip, { href: s.gg_url, target: "_blank", rel: "noopener" });
         box.append(chip);
-      } else if (s.lowest_ever != null) {
+      }
+      // con key shops puede ser más bajo que el de tiendas oficiales: se muestran los dos
+      if (s.lowest_ever != null && (s.official_low == null || s.lowest_ever < s.official_low - 0.005)) {
         const when = s.lowest_ever_at ? new Date(s.lowest_ever_at * 1000).toLocaleDateString("es-AR", { month: "short", year: "numeric" }) : "";
-        const hit = game.at_low;
-        box.append(el("span", `Mínimo histórico en EE. UU. US$${s.lowest_ever.toFixed(2)}${when ? ` (${when})` : ""}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip"));
+        const hit = game.at_low && s.official_low == null;
+        const label = s.official_low == null ? "Mínimo histórico en EE. UU." : "Mínimo en cualquier tienda (con key shops)";
+        box.append(el("span", `${label} US$${s.lowest_ever.toFixed(2)}${when ? ` (${when})` : ""}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip"));
       }
       if (s.cheaper_than_steam) {
         const d = s.best_other;
