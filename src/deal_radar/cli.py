@@ -21,7 +21,7 @@ from .purchases import hours_per_money, load_json, read_history, summarize
 from .purchases_import import clean, purchases_dir, to_doc, write_doc
 from .achievements import build_achievements
 from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
-from .purchases_fx import to_pesos, web_payload
+from .purchases_fx import games_table, to_pesos, web_payload
 from .invested import build_investment, render_page
 from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
@@ -582,37 +582,46 @@ def _family_insights(store: Store) -> FamilyInsights | None:
 
 
 def _purchases_payload(store: Store, settings: Settings, path_text: str, fx_kind: str | None) -> dict | None:
-    """Pestaña Compras, solo con agregados. Si en Ajustes hay una ruta se lee ese archivo en cada armado;
-    sin ruta se usa lo que cargó el sync desde data/purchases/ (el primer integrante que tenga historial)."""
+    """Pestaña Compras, solo con agregados: una vista por integrante y una de todos juntos. Si en Ajustes hay
+    una ruta se lee ese archivo (una sola vista); sin ruta se usa lo que cargó el sync desde data/purchases/."""
     path_text = (path_text or "").strip().strip('"')
     members = settings.members()
-    owner = members[0] if members else None
+    libraries = store.member_libraries()
+
+    def library_of(steamid: str | None) -> dict[str, int]:
+        return {n or str(a): mins for a, (n, mins) in libraries.get(steamid, {}).items()}
+
+    groups: dict[str, tuple[list, dict[str, int]]] = {}
     if path_text:
         path = Path(path_text)
         if not path.is_file():
             return {"error": f"No encuentro el archivo {path}."}
         try:
-            transactions, _ = read_history(path)
+            transactions, file_member = read_history(path)
         except ValueError as exc:
             return {"error": str(exc)}
         if not transactions:
             return {"error": "No reconocí ninguna transacción: tiene que ser la página del historial de compras guardada como HTML completo."}
+        owner = _member_by_name(settings, file_member) or (members[0] if members else None)
+        groups[file_member or "Archivo"] = (transactions, library_of(owner.steamid if owner else None))
     else:
-        owner, transactions = None, []
         for m in members:
             transactions = store.purchases(m.steamid)
             if transactions:
-                owner = m
-                break
-        if owner is None:
+                groups[m.name] = (transactions, library_of(m.steamid))
+        if not groups:
             return None
-    summary = summarize(transactions)
-    library = {n or str(a): mins for a, (n, mins) in store.member_libraries().get(owner.steamid if owner else None, {}).items()}
+    if len(groups) > 1:  # todos juntos: sin costo por hora, que depende de la biblioteca de cada uno
+        groups = {"Todos": ([t for tx, _ in groups.values() for t in tx], {}), **groups}
     kind = fx_kind if fx_kind in FX_LABELS else (None if fx_kind == "none" else "bolsa")
     series = load_history(kind, settings.db_path.parent, utcnow(), make_client) if kind else None
-    payload = web_payload(transactions, summary, series, FX_LABELS.get(kind), library)
-    payload["member"] = owner.name if owner and not path_text else None
-    return payload
+    views = {name: web_payload(tx, summarize(tx), series, FX_LABELS.get(kind), lib) for name, (tx, lib) in groups.items()}
+    singles = {n: g for n, g in groups.items() if n != "Todos"}
+    reviews = {a: d for a, (d, _) in store.external("reviews").items()}
+    names_by_steamid = {m.steamid: m.name for m in members}
+    library_by_name = {names_by_steamid[sid]: lib for sid, lib in libraries.items() if sid in names_by_steamid}
+    games = games_table({n: tx for n, (tx, _) in singles.items()}, library_by_name, store.titles(), reviews)
+    return {"order": list(views), "views": views, "games": games, "members": list(library_by_name) or list(singles)}
 
 
 def _build_web(settings: Settings, args: argparse.Namespace) -> Path:

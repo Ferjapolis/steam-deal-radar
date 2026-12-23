@@ -106,6 +106,22 @@ class _Rows(HTMLParser):
         lines[-1] = ((text + " " + data.strip()).strip(), bool(self._payment_depth))
 
 
+AMOUNT_TOKEN = re.compile(r"(?:[A-Za-z]{2,3})?\$\s*\d[\d.,]*(?:\s*[A-Z]{3})?")
+
+
+def parse_discount(text: str, currency: str | None) -> tuple[float | None, int | None]:
+    """Celda de precio base con descuento («-69% $65.77 USD $20.06 USD»): (precio de lista, % de descuento).
+    El precio de lista solo se toma si está en la misma moneda que lo cobrado."""
+    pct = re.search(r"-\s*(\d{1,3})\s*%", text)
+    if not pct:
+        return None, None
+    amounts = AMOUNT_TOKEN.findall(text[pct.end():])
+    list_currency, list_price = parse_amount(amounts[0]) if amounts else (None, None)
+    if list_price is None or (currency and list_currency and list_currency != currency):
+        return None, int(pct.group(1))
+    return list_price, int(pct.group(1))
+
+
 def parse_history(html: str) -> list[Transaction]:
     parser = _Rows()
     parser.feed(html)
@@ -119,9 +135,11 @@ def parse_history(html: str) -> list[Transaction]:
         currency, total = parse_amount(" ".join(t for t, _ in cells.get("wht_total", [])))
         _, change = parse_amount(" ".join(t for t, _ in cells.get("wht_change", [])))
         head, from_type = split_type(raw_type)
+        list_price, discount = parse_discount(" ".join(t for t, _ in cells.get("wht_base_price", [])), currency)
         result.append(
             Transaction(parse_date(raw_date), raw_date, items, classify(raw_type, items), head,
-                        total, currency, next((x for x in (payment, from_type) if payment_kind(x)), payment or from_type), change)
+                        total, currency, next((x for x in (payment, from_type) if payment_kind(x)), payment or from_type), change,
+                        list_price, discount)
         )
     return result
 

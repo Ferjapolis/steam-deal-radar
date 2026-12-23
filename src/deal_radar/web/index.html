@@ -1208,47 +1208,162 @@
   }
 
   // ---------- Compras: historial de Steam (solo agregados), en dólares y en pesos del día de cada compra
+  let purchasesView = null;
   function buildPurchases() {
-    const p = data.purchases, body = $("purchases-body");
-    if (!p) {
+    const root = data.purchases, body = $("purchases-body");
+    if (!root) {
       body.replaceChildren(el("p", "Todavía no hay historial de compras. Guardá la página de Steam (cuenta > Ver historial de compras, con todo cargado) como HTML, pasala con «deal-radar import-purchases archivo --member Nombre» y corré «sync». También podés poner la ruta del archivo en Ajustes > Historial de compras.", "muted"));
       return;
     }
-    if (p.error) { body.replaceChildren(el("p", p.error, "muted")); return; }
+    if (root.error) { body.replaceChildren(el("p", root.error, "muted")); return; }
+    if (!root.views[purchasesView]) purchasesView = root.order[0];
+    const p = root.views[purchasesView];
     const money = (v, cur) => `${cur === "USD" ? "US$" : cur === "ARS" ? "$" : `${cur} `}${v.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     const peso = (v) => `$${Math.round(v).toLocaleString("es-AR")}`;
     const day = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("es-AR") : "—");
+    const pct = (v) => `${Math.round(v * 100)} %`;
+    const cur = (view, code) => view.currencies.find((c) => c.currency === code);
+    const sav = (view, code) => view.savings.currencies.find((c) => c.currency === code);
+    const members = root.order.filter((n) => n !== "Todos");
+
+    const head = el("div", "", "toolbar");
+    if (root.order.length > 1) {
+      const select = el("select");
+      for (const name of root.order) select.append(Object.assign(el("option", name === "Todos" ? "Todos juntos" : name), { value: name, selected: name === purchasesView }));
+      select.onchange = () => { purchasesView = select.value; buildPurchases(); };
+      const label = el("label", "Ver: ");
+      label.append(select);
+      head.append(label);
+    }
+
     const tiles = el("div", "", "tiles");
     const tile = (big, small) => { const t = el("div", "", "tile"); t.append(el("b", big), document.createTextNode(small)); tiles.append(t); };
-    tile(String(p.count), `transacciones${p.member ? ` de ${p.member}` : ""} · ${day(p.first)} a ${day(p.last)}`);
+    tile(String(p.count), `transacciones · ${day(p.first)} a ${day(p.last)}`);
     for (const c of p.currencies) tile(money(c.net, c.currency), `neto en ${c.currency} (${money(c.spent, c.currency)} − ${money(c.refunded, c.currency)})`);
     if (p.pesos) {
-      tile(peso(p.pesos.net), `neto en pesos al ${p.pesos.label} de cada día`);
+      tile(peso(p.pesos.net), `neto en USD pasado a pesos al ${p.pesos.label} de cada día`);
       if (p.pesos.average_rate) tile(peso(p.pesos.average_rate), "dólar promedio pagado");
     }
+    for (const s of p.savings.currencies) if (s.saved > 0) tile(money(s.saved, s.currency), `ahorrado con descuentos en ${s.currency} (${pct(s.pct)} bajo el precio de lista)`);
+    if (p.savings.pesos) tile(peso(p.savings.pesos), "ahorro total en pesos del momento");
+
     const cards = [];
-    const monthBars = (rows, fmt, title, note) => {
-      const max = Math.max(...rows.map((r) => Math.abs(r[1])), 1);
+
+    // Por mes: una sola lista con la cotización, los dólares y los pesos al final
+    const rows = p.months;
+    if (rows.length) {
+      const max = Math.max(...rows.map((r) => Math.abs(r.pesos ?? r.usd)), 1);
       const grid = el("div", "", "bars");
-      for (const [m, v] of rows) {
+      grid.style.gridTemplateColumns = "minmax(70px, 100px) 1fr auto auto auto";
+      for (const h of ["Mes", "", p.pesos?.label ?? "Dólar", "US$", "Pesos"]) grid.append(el("div", h, "name muted"));
+      let usd = 0, pesos = 0, partial = false;
+      for (const r of rows) {
         const track = el("div", "", "track"), seg = el("span");
-        seg.style.width = `${(Math.abs(v) / max) * 100}%`;
+        seg.style.width = `${(Math.abs(r.pesos ?? r.usd) / max) * 100}%`;
         seg.style.background = SERIES(0);
-        seg.title = `${m}: ${fmt(v)}`;
         track.append(seg);
-        grid.append(el("div", m, "name"), track, el("div", fmt(v), "val"));
+        usd += r.usd; pesos += r.pesos ?? 0; partial = partial || r.pesos === null || r.pesos_partial;
+        grid.append(el("div", r.month, "name"), track, el("div", r.rate ? peso(r.rate) : "—", "val"), el("div", r.usd ? money(r.usd, "USD") : "—", "val"), el("div", r.pesos === null ? "—" : `${peso(r.pesos)}${r.pesos_partial ? "*" : ""}`, "val"));
       }
-      return playCard(title, el("p", note, "muted"), grid);
-    };
-    if (p.pesos) cards.push(monthBars(p.pesos.by_month, peso, "Por mes, en pesos del momento", `Cada compra en USD se pasó al ${p.pesos.label} de su día (el último disponible si fue fin de semana o feriado). Estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.${p.pesos.skipped ? ` ${p.pesos.skipped} compra(s) quedaron sin convertir por ser anteriores a la serie.` : ""}`));
+      grid.append(el("div", "Total", "name"), el("div"), el("div", p.pesos?.average_rate ? peso(p.pesos.average_rate) : "—", "val"), el("div", money(usd, "USD"), "val"), el("div", `${peso(pesos)}${partial ? "*" : ""}`, "val"));
+      const gifts = p.currencies.filter((c) => c.gifts).map((c) => `${money(c.gifts, c.currency)} del gasto en ${c.currency} fueron regalos para otros`);
+      const topups = p.currencies.filter((c) => c.topups).map((c) => `cargaste ${money(c.topups, c.currency)} de crédito en la cartera (no cuenta como gasto)`);
+      const extra = [...gifts, ...topups].join("; ");
+      cards.push(playCard("Por mes", el("p", `Neto de reembolsos. Cada compra en USD se pasó al ${p.pesos?.label ?? "dólar"} de su día (el último disponible si fue fin de semana o feriado); lo cobrado en pesos se suma tal cual. Estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.${p.pesos?.skipped ? ` ${p.pesos.skipped} compra(s) quedaron sin convertir por ser anteriores a la serie (*).` : ""}${extra ? ` ${extra[0].toUpperCase()}${extra.slice(1)}.` : ""}`, "muted"), grid));
+    }
+
+    // Por integrante (solo en la vista de todos juntos)
+    if (purchasesView === "Todos") {
+      cards.push(playCard("Por integrante", table(
+        ["Integrante", "Transacciones", "Neto US$", "Neto en pesos", "Regalos US$", "Ahorro US$", "Ahorro en pesos", "Con descuento"],
+        members.map((n) => {
+          const v = root.views[n], u = cur(v, "USD"), s = sav(v, "USD");
+          const total = v.savings.currencies.reduce((a, c) => a + c.count, 0), discounted = v.savings.currencies.reduce((a, c) => a + c.discounted, 0);
+          return [n, String(v.count), u ? money(u.net, "USD") : "—", v.pesos ? peso(v.pesos.net) : "—", u?.gifts ? money(u.gifts, "USD") : "—",
+            s ? `${money(s.saved, "USD")} (${pct(s.pct)})` : "—", v.savings.pesos ? peso(v.savings.pesos) : "—", total ? `${discounted} de ${total}` : "—"];
+        }),
+      )));
+    }
+
+    // Ahorro por tipo de descuento de la vista elegida y, en la de todos, comparado entre integrantes
+    for (const s of p.savings.currencies) {
+      if (!s.count) continue;
+      cards.push(playCard(`Descuentos aprovechados (${s.currency})`,
+        el("p", `${money(s.saved, s.currency)} ahorrados contra el precio de lista en ${s.discounted} de ${s.count} compras y regalos (${pct(s.pct)} menos). Los reembolsos no se descuentan; las filas sin descuento informado cuentan como «Sin descuento».`, "muted"),
+        table(["Descuento", "Compras", "Pagado", "Ahorrado"], s.tiers.filter((t) => t.count).map((t) => [t.label, String(t.count), money(t.paid, s.currency), t.saved ? money(t.saved, s.currency) : "—"]))));
+    }
+    if (purchasesView === "Todos") {
+      const total = p.savings.tiers.reduce((a, t) => a + t.count, 0) || 1;
+      cards.push(playCard("Tipos de descuento por integrante",
+        el("p", "Cantidad de compras y regalos en cada tramo de descuento (todas las monedas) y su peso en el total de cada uno.", "muted"),
+        table(["Descuento", ...members, "Todos"], p.savings.tiers.map((t, i) => [t.label, ...members.map((n) => {
+          const tiers = root.views[n].savings.tiers, count = tiers[i].count, all = tiers.reduce((a, x) => a + x.count, 0) || 1;
+          return count ? `${count} (${pct(count / all)})` : "—";
+        }), `${t.count} (${pct(t.count / total)})`]))));
+    }
+
     for (const c of p.currencies) {
-      cards.push(monthBars(c.by_month, (v) => money(v, c.currency), `Por mes, en ${c.currency}`, c.gifts ? `${money(c.gifts, c.currency)} del gasto fueron regalos para otros.${c.topups ? ` Cargaste ${money(c.topups, c.currency)} de crédito en la cartera (no cuenta como gasto).` : ""}` : "Compras menos reembolsos."));
       if (c.top_games.length) cards.push(playCard(`Lo más gastado por juego (${c.currency})`, table(["Juego", "Neto"], c.top_games.map(([n, v]) => [n, money(v, c.currency)]))));
       if (c.cost_per_hour.length) cards.push(playCard(`Costo por hora (${c.currency})`, el("p", "Juegos de tu biblioteca que pagaste; los sin jugar van primero.", "muted"),
         table(["Juego", "Pagado", "Horas", "Por hora"], c.cost_per_hour.map((r) => [r.title, money(r.paid, c.currency), fmtH(r.hours), r.per_hour === null ? "sin jugar" : money(r.per_hour, c.currency)]))));
     }
     if (p.refunds.length) cards.push(playCard("Reembolsos", table(["Fecha", "Juego", "Monto"], p.refunds.map((r) => [day(r.day), r.title, money(r.amount, r.currency)]))));
-    body.replaceChildren(tiles, ...cards);
+    if (root.games?.length) cards.push(gamesTable(root, money, day, pct));
+    body.replaceChildren(head, tiles, ...cards);
+  }
+
+  // Tabla final: un juego por fila con todo lo vinculable (reseñas, quién lo pagó y a qué descuento) y, por integrante, las horas sobre lo que pagó
+  function gamesTable(root, money, day, pct) {
+    const members = root.members.length ? root.members : [...new Set(root.games.flatMap((g) => Object.keys(g.members)))];
+    const box = el("section", "", "chart");
+    const search = Object.assign(el("input"), { type: "search", placeholder: "Buscar juego…" });
+    const info = el("p", "", "muted");
+    const wrap = el("div", "", "scroll");
+    wrap.style.maxHeight = "none";
+    const hours = (h) => `${h.toLocaleString("es-AR", { maximumFractionDigits: h < 10 ? 1 : 0 })} h`;
+    const cell = (m) => {
+      const td = el("td");
+      if (!m) { td.textContent = "—"; return td; }
+      const played = m.hours !== null && m.hours >= 0.1;
+      const paid = m.paid !== null && m.paid > 0.005;
+      const top = el("div", played ? hours(m.hours) : paid ? (m.gift ? "regalo" : m.hours === null ? "no lo tiene" : "sin jugar") : m.refunded ? "reembolsado" : m.hours !== null ? "sin jugar" : "—");
+      top.style.fontWeight = "600";
+      td.append(top);
+      if (paid) {
+        const bits = [`${m.gift && played ? "regalo " : ""}${money(m.paid, m.currency)}`];
+        if (m.discount) bits.push(`−${m.discount} %`);
+        if (played && !m.gift) bits.push(`${money(m.paid / m.hours, m.currency)}/h`);
+        td.append(el("div", bits.join(" · "), "muted"));
+      } else if (m.hours !== null) td.append(el("div", "no lo pagó", "muted"));
+      return td;
+    };
+    const render = () => {
+      const q = search.value.trim().toLowerCase();
+      const shown = root.games.filter((g) => !q || g.title.toLowerCase().includes(q));
+      const t = el("table", "", "t"), headRow = el("tr");
+      headRow.append(...["Juego", "Reseñas", "Comprado", "Descuento", "Ahorro", ...members, "En la familia"].map((h) => el("th", h)));
+      t.append(headRow);
+      for (const g of shown) {
+        const buyers = Object.values(g.members).filter((m) => m.paid !== null && m.paid > 0.005);
+        const dates = buyers.map((m) => m.day).filter(Boolean).sort();
+        const discount = Math.max(0, ...buyers.map((m) => m.discount || 0));
+        const savedBy = {};
+        for (const m of buyers) if (m.saved) savedBy[m.currency] = (savedBy[m.currency] || 0) + m.saved;
+        const row = el("tr");
+        row.append(el("td", g.title), el("td", g.reviews ? `${g.reviews.label}${g.reviews.percent ? ` (${g.reviews.percent} %)` : ""}` : "—"),
+          el("td", dates.length ? day(dates[0]) : "—"), el("td", discount ? `−${discount} %` : "—"),
+          el("td", Object.entries(savedBy).map(([c, v]) => money(v, c)).join(" + ") || "—"));
+        for (const name of members) row.append(cell(g.members[name]));
+        row.append(el("td", g.owners ? `${g.owners} de ${members.length}` : "—"));
+        t.append(row);
+      }
+      info.textContent = `${shown.length} de ${root.games.length} juegos. En cada integrante: horas jugadas y, abajo, lo que pagó, el descuento y cuánto le salió cada hora. Los regalos figuran en quien los pagó, y las horas son de quien tiene el juego en su biblioteca.`;
+      wrap.replaceChildren(t);
+    };
+    search.oninput = render;
+    render();
+    box.append(el("h3", "Juegos comprados: todo junto"), search, info, wrap);
+    return box;
   }
 
   // ---------- Logros: aporte y uso cruzado entre integrantes

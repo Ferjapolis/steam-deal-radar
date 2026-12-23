@@ -182,8 +182,8 @@ def test_web_purchases_tab_uses_stored_history_when_no_path_is_set(tmp_path, mon
         assert cli._purchases_payload(store, settings, "", "none") is None  # nadie tiene historial
         store.replace_purchases(ANA, [Transaction(date(2025, 3, 1), "", ("Hades",), "purchase", "Compra", 12.0, "USD", "tarjeta")])
         payload = cli._purchases_payload(store, settings, "", "none")  # Fer no tiene: toma el primero que sí
-        assert payload["member"] == "Ana" and payload["count"] == 1
-        assert payload["currencies"][0]["net"] == 12.0
+        view = payload["views"]["Ana"]; assert payload["order"] == ["Ana"] and view["count"] == 1
+        assert view["currencies"][0]["net"] == 12.0 and payload["games"][0]["title"] == "Hades"
         assert "tarjeta" not in json.dumps(payload)  # solo agregados, nada de medios de pago
         assert "No encuentro" in cli._purchases_payload(store, settings, str(tmp_path / "no.html"), "none")["error"]
     finally:

@@ -70,3 +70,67 @@ def test_web_payload_has_only_aggregates():
     assert payload["refunds"][0]["amount"] == 4.0
     assert "payment" not in str(payload).lower()
     assert web_payload(txs, summarize(txs), None, None, {})["pesos"] is None
+
+
+def _tx(day, kind, items, total, currency="USD", list_price=None, pct=None):
+    from deal_radar.purchases import Transaction
+
+    return Transaction(day, "", tuple(items), kind, kind, total, currency, "cartera", None, list_price, pct)
+
+
+def test_monthly_unifies_dollars_rate_and_pesos():
+    from deal_radar.purchases_fx import monthly
+
+    series = {date(2026, 1, 1): 1000.0, date(2026, 1, 10): 1200.0}
+    rows = monthly([
+        _tx(date(2026, 1, 2), "purchase", ["A"], 10.0),
+        _tx(date(2026, 1, 12), "purchase", ["B"], 10.0),
+        _tx(date(2026, 1, 13), "refund", ["B"], 5.0),
+        _tx(date(2026, 1, 20), "purchase", ["C"], 500.0, "ARS"),
+        _tx(date(2026, 1, 21), "wallet", ["Crédito"], 50.0),  # no es gasto
+    ], series)
+    assert len(rows) == 1
+    jan = rows[0]
+    assert jan["usd"] == 15.0 and jan["rate"] == (10 * 1000 + 5 * 1200) / 15
+    assert jan["pesos"] == 10 * 1000 + 5 * 1200 + 500 and not jan["pesos_partial"]
+    assert monthly([_tx(date(2026, 1, 2), "purchase", ["A"], 10.0)], None)[0]["pesos"] is None  # sin cotización
+
+
+def test_savings_by_tier_and_currency():
+    from deal_radar.purchases_fx import savings
+
+    s = savings([
+        _tx(date(2026, 1, 2), "purchase", ["A"], 5.0, list_price=20.0, pct=75),
+        _tx(date(2026, 1, 3), "gift", ["B"], 10.0, list_price=20.0, pct=50),
+        _tx(date(2026, 1, 4), "purchase", ["C"], 8.0),
+        _tx(date(2026, 1, 5), "refund", ["A"], 5.0, list_price=20.0, pct=75),  # no suma ahorro
+    ], {date(2026, 1, 1): 1000.0})
+    usd = s["currencies"][0]
+    assert (usd["count"], usd["discounted"], usd["saved"], round(usd["pct"], 3)) == (3, 2, 25.0, round(25 / 40, 3))
+    assert [(t["label"], t["count"]) for t in s["tiers"] if t["count"]] == [("Sin descuento", 1), ("50–74 %", 1), ("75 % o más", 1)]
+    assert s["pesos"] == 25000.0
+
+
+def test_games_table_links_titles_hours_and_payer():
+    from deal_radar.purchases_fx import games_table
+
+    tx = {"Fer": [_tx(date(2026, 1, 2), "purchase", ["Hades™"], 5.0, list_price=20.0, pct=75),
+                  _tx(date(2026, 1, 3), "gift", ["Regalo"], 3.0)],
+          "Ana": [_tx(date(2026, 2, 1), "purchase", ["Dos Juegos A", "Dos Juegos B"], 10.0), _tx(date(2026, 2, 2), "refund", ["Dos Juegos B"], 5.0)]}
+    libs = {"Fer": {7: ("Hades", 150)}, "Ana": {7: ("Hades", 60)}}
+    rows = {r["title"]: r for r in games_table(tx, libs, {}, {7: {"label": "Muy positivas", "percent": 98}})}
+    hades = rows["Hades™"]
+    assert hades["appid"] == 7 and hades["reviews"]["percent"] == 98 and hades["owners"] == 2
+    assert hades["members"]["Fer"]["hours"] == 2.5 and hades["members"]["Fer"]["paid"] == 5.0 and hades["members"]["Fer"]["saved"] == 15.0
+    assert hades["members"]["Ana"]["paid"] is None and hades["members"]["Ana"]["hours"] == 1.0  # lo juega pero no lo pagó
+    assert rows["Regalo"]["members"]["Fer"]["gift"] and rows["Regalo"]["appid"] is None
+    assert rows["Dos Juegos B"]["members"]["Ana"]["paid"] is None  # reembolsado entero
+    assert rows["Dos Juegos A"]["members"]["Ana"]["paid"] == 5.0  # el pedido se reparte entre sus juegos
+
+
+def test_html_row_discount_is_parsed():
+    from deal_radar.purchases import parse_discount
+
+    assert parse_discount("-69% $65.77 USD $20.06 USD", "USD") == (65.77, 69)
+    assert parse_discount("$20.00 USD", "USD") == (None, None)
+    assert parse_discount("-74% ARS$ 1.815,00 ARS$ 471,90", "USD") == (None, 74)  # otra moneda: sin precio de lista
