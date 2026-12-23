@@ -20,7 +20,7 @@ from .playtime import build_playtime
 from .purchases import hours_per_money, parse_history, summarize
 from .achievements import build_achievements
 from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
-from .purchases_fx import to_pesos
+from .purchases_fx import to_pesos, web_payload
 from .invested import build_investment, render_page
 from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
@@ -492,6 +492,25 @@ def _family_insights(store: Store) -> FamilyInsights | None:
     )
 
 
+def _purchases_payload(store: Store, settings: Settings, path_text: str, fx_kind: str | None) -> dict | None:
+    """Pestaña Compras: el HTML del historial se lee en cada armado y solo salen agregados."""
+    path_text = (path_text or "").strip().strip('"')
+    if not path_text:
+        return None
+    path = Path(path_text)
+    if not path.is_file():
+        return {"error": f"No encuentro el archivo {path}."}
+    transactions = parse_history(path.read_text(encoding="utf-8", errors="replace"))
+    if not transactions:
+        return {"error": "No reconocí ninguna transacción: tiene que ser la página del historial de compras guardada como HTML completo."}
+    summary = summarize(transactions)
+    members = [m.steamid for m in settings.members()]
+    library = {n or str(a): mins for a, (n, mins) in store.member_libraries().get(members[0] if members else None, {}).items()}
+    kind = fx_kind if fx_kind in FX_LABELS else (None if fx_kind == "none" else "bolsa")
+    series = load_history(kind, settings.db_path.parent, utcnow(), make_client) if kind else None
+    return web_payload(transactions, summary, series, FX_LABELS.get(kind), library)
+
+
 def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
     """Genera reports/web (index.html + data.json) con los datos de la base."""
     today = _today(args)
@@ -516,6 +535,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
             if points
         }
         achievements = _achievements(store, reports, library_prices)
+        purchases = _purchases_payload(store, settings, getattr(args, "purchases_path", ""), getattr(args, "fx_kind", None))
     finally:
         store.close()
     rates, fetched_at = get_rates(settings.db_path.parent / "fx.json", utcnow(), make_client)
@@ -534,6 +554,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         library_prices=library_prices,
         achievements=achievements,
         fx=fx,
+        purchases=purchases,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",
@@ -546,7 +567,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     env_path = Path(args.env)
 
     def rebuild(min_cut: int, fx_kind: str) -> None:
-        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut, "fx_kind": fx_kind}))
+        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut, "fx_kind": fx_kind, "purchases_path": app.purchases_path()}))
 
     app = WebApp(
         env_path=env_path,
@@ -556,7 +577,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         lan=args.lan,
         token=os.environ.get("WEB_ADMIN_TOKEN") or None,
     )
-    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut(), "fx_kind": app.fx_kind()}))
+    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut(), "fx_kind": app.fx_kind(), "purchases_path": app.purchases_path()}))
     try:
         serve_app(app, args.port, open_browser=not args.no_open)
     except OSError as exc:

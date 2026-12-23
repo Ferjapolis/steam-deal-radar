@@ -35,7 +35,7 @@ KEY_NAMES = ("STEAM_API_KEY", "ITAD_API_KEY", "GGDEALS_API_KEY")
 LOG_LINES = 400
 MAX_ATTEMPTS_PER_DAY = 3
 RETRY_AFTER = timedelta(minutes=30)
-DEFAULT_SETTINGS = {"auto_enabled": True, "auto_time": "16:00", "min_cut": None, "fx_kind": DEFAULT_KIND}
+DEFAULT_SETTINGS = {"auto_enabled": True, "auto_time": "16:00", "min_cut": None, "fx_kind": DEFAULT_KIND, "purchases_path": ""}
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -220,6 +220,9 @@ class WebApp:
         value = self.web_settings()["min_cut"]
         return int(value) if value else self.default_min_cut
 
+    def purchases_path(self) -> str:
+        return str(self.web_settings().get("purchases_path") or "")
+
     def fx_kind(self) -> str:
         kind = self.web_settings()["fx_kind"]
         return kind if kind in (*KINDS, NONE) else DEFAULT_KIND
@@ -335,7 +338,7 @@ class WebApp:
                 "last_run": None if state.get("last_ok") or job["running"] else _iso(self.last_db_run()),
             },
             "auto": {"enabled": ws["auto_enabled"], "time": ws["auto_time"], "next": nxt.isoformat(timespec="minutes") if nxt else None},
-            "settings": {"min_cut": self.min_cut(), "country": settings.country, "fx_kind": self.fx_kind()},
+            "settings": {"min_cut": self.min_cut(), "country": settings.country, "fx_kind": self.fx_kind(), "purchases_path": self.purchases_path()},
             "keys": {name: bool(os.environ.get(name)) for name in KEY_NAMES},
             "members": [{"name": m.name, "id_tail": m.steamid[-4:]} for m in self.members()],
             "needs_token": self.lan,
@@ -506,6 +509,12 @@ def make_handler(app: WebApp, directory: Path):
                         raise ValueError("Esa cotización no existe.")
                     changed = changed or body["fx_kind"] != app.fx_kind()
                     ws["fx_kind"] = body["fx_kind"]
+                if "purchases_path" in body:
+                    text = str(body["purchases_path"]).strip().strip('"')
+                    if text and not Path(text).is_file():
+                        raise ValueError("No encuentro ese archivo en esta PC.")
+                    changed = changed or text != app.purchases_path()
+                    ws["purchases_path"] = text
                 app.save_web_settings(ws)
                 if changed:
                     app.rebuild()

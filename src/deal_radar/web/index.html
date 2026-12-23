@@ -294,6 +294,7 @@
     <button id="nav-wants" aria-pressed="false">Deseos</button>
     <button id="nav-library" aria-pressed="false">Biblioteca</button>
     <button id="nav-badges" aria-pressed="false">Logros</button>
+    <button id="nav-purchases" aria-pressed="false">Compras</button>
     <button id="nav-settings" aria-pressed="false">Ajustes</button>
   </nav>
   <section id="view-games" class="split">
@@ -357,6 +358,9 @@
   </section>
   <section id="view-settings" hidden>
     <div id="settings-body"></div>
+  </section>
+  <section id="view-purchases" hidden>
+    <div id="purchases-body"></div>
   </section>
   <section id="view-badges" hidden>
     <div id="badges-body"></div>
@@ -1203,6 +1207,50 @@
     $("lib-more").textContent = `Mostrar más (${games.length - libShown})`;
   }
 
+  // ---------- Compras: historial de Steam (solo agregados), en dólares y en pesos del día de cada compra
+  function buildPurchases() {
+    const p = data.purchases, body = $("purchases-body");
+    if (!p) {
+      body.replaceChildren(el("p", "Todavía no cargaste tu historial de compras. Guardá la página de Steam (cuenta > Ver historial de compras, con todo cargado) como HTML y poné su ruta en Ajustes > Historial de compras.", "muted"));
+      return;
+    }
+    if (p.error) { body.replaceChildren(el("p", p.error, "muted")); return; }
+    const money = (v, cur) => `${cur === "USD" ? "US$" : cur === "ARS" ? "$" : `${cur} `}${v.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const peso = (v) => `$${Math.round(v).toLocaleString("es-AR")}`;
+    const day = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("es-AR") : "—");
+    const tiles = el("div", "", "tiles");
+    const tile = (big, small) => { const t = el("div", "", "tile"); t.append(el("b", big), document.createTextNode(small)); tiles.append(t); };
+    tile(String(p.count), `transacciones · ${day(p.first)} a ${day(p.last)}`);
+    for (const c of p.currencies) tile(money(c.net, c.currency), `neto en ${c.currency} (${money(c.spent, c.currency)} − ${money(c.refunded, c.currency)})`);
+    if (p.pesos) {
+      tile(peso(p.pesos.net), `neto en pesos al ${p.pesos.label} de cada día`);
+      if (p.pesos.average_rate) tile(peso(p.pesos.average_rate), "dólar promedio pagado");
+    }
+    const cards = [];
+    const monthBars = (rows, fmt, title, note) => {
+      const max = Math.max(...rows.map((r) => Math.abs(r[1])), 1);
+      const grid = el("div", "", "bars");
+      for (const [m, v] of rows) {
+        const track = el("div", "", "track"), seg = el("span");
+        seg.style.width = `${(Math.abs(v) / max) * 100}%`;
+        seg.style.background = SERIES(0);
+        seg.title = `${m}: ${fmt(v)}`;
+        track.append(seg);
+        grid.append(el("div", m, "name"), track, el("div", fmt(v), "val"));
+      }
+      return playCard(title, el("p", note, "muted"), grid);
+    };
+    if (p.pesos) cards.push(monthBars(p.pesos.by_month, peso, "Por mes, en pesos del momento", `Cada compra en USD se pasó al ${p.pesos.label} de su día (el último disponible si fue fin de semana o feriado). Estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.${p.pesos.skipped ? ` ${p.pesos.skipped} compra(s) quedaron sin convertir por ser anteriores a la serie.` : ""}`));
+    for (const c of p.currencies) {
+      cards.push(monthBars(c.by_month, (v) => money(v, c.currency), `Por mes, en ${c.currency}`, c.gifts ? `${money(c.gifts, c.currency)} del gasto fueron regalos para otros.${c.topups ? ` Cargaste ${money(c.topups, c.currency)} de crédito en la cartera (no cuenta como gasto).` : ""}` : "Compras menos reembolsos."));
+      if (c.top_games.length) cards.push(playCard(`Lo más gastado por juego (${c.currency})`, table(["Juego", "Neto"], c.top_games.map(([n, v]) => [n, money(v, c.currency)]))));
+      if (c.cost_per_hour.length) cards.push(playCard(`Costo por hora (${c.currency})`, el("p", "Juegos de tu biblioteca que pagaste; los sin jugar van primero.", "muted"),
+        table(["Juego", "Pagado", "Horas", "Por hora"], c.cost_per_hour.map((r) => [r.title, money(r.paid, c.currency), fmtH(r.hours), r.per_hour === null ? "sin jugar" : money(r.per_hour, c.currency)]))));
+    }
+    if (p.refunds.length) cards.push(playCard("Reembolsos", table(["Fecha", "Juego", "Monto"], p.refunds.map((r) => [day(r.day), r.title, money(r.amount, r.currency)]))));
+    body.replaceChildren(tiles, ...cards);
+  }
+
   // ---------- Logros: aporte y uso cruzado entre integrantes
   let badgesBuilt = false;
   function buildBadges() {
@@ -1366,7 +1414,13 @@
     const fxHelp = data.fx
       ? "Steam cobra en dólares; lo que pagás en pesos depende del medio de pago (billetera con dólar MEP, o tarjeta con el recargo de percepciones). Elegí el que te represente. Cotización de DolarApi.com, se renueva cada 6 horas."
       : "Todavía no hay cotización guardada (hace falta conexión con DolarApi.com). Volvé a abrir la web o corré un sync.";
-    cards.push(card("Ajustes", cutRow, cutMsg, fxRow, fxMsg, el("p", fxHelp, "muted"),
+    const buyIn = Object.assign(el("input"), { type: "text", placeholder: "C:\\Users\\vos\\Downloads\\historial-steam.html", value: st.settings.purchases_path ?? "" });
+    const buyMsg = el("p", "", "msg"), saveBuy = el("button", "Guardar", "primary");
+    saveBuy.onclick = () => guard(buyMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ purchases_path: buyIn.value }) }), "Guardado: el resumen se armó de nuevo. Recargá la página para ver la pestaña Compras.");
+    const buyRow = el("div", "", "form");
+    buyRow.append(field("Historial de compras (ruta del HTML)", buyIn), saveBuy);
+    cards.push(card("Ajustes", cutRow, cutMsg, fxRow, fxMsg, el("p", fxHelp, "muted"), buyRow, buyMsg,
+      el("p", "El archivo se lee en esta PC cada vez que se arma el resumen y no se copia: a la web solo llegan totales por mes, por juego y por moneda. Dejalo vacío para ocultar la pestaña.", "muted"),
       el("p", `País de los precios: ${st.settings.country} · fuente de precios: ${st.source === "ITAD" ? "IsThereAnyDeal" : "tienda de Steam"}.`, "muted")));
 
     // claves (solo escritura)
@@ -1416,7 +1470,7 @@
   }
 
   function showView(name) {
-    for (const view of ["games", "history", "play", "wants", "library", "badges", "settings"]) {
+    for (const view of ["games", "history", "play", "wants", "library", "badges", "purchases", "settings"]) {
       $(`view-${view}`).hidden = name !== view;
       $(`nav-${view}`).setAttribute("aria-pressed", name === view);
     }
@@ -1425,6 +1479,7 @@
     if (name === "wants") buildWants();
     if (name === "library") buildLibrary();
     if (name === "badges") buildBadges();
+    if (name === "purchases") buildPurchases();
     clearTimeout(settingsTimer);
     if (name === "settings") buildSettings();
   }
@@ -1434,6 +1489,7 @@
   $("nav-wants").onclick = () => showView("wants");
   $("nav-library").onclick = () => showView("library");
   $("nav-badges").onclick = () => showView("badges");
+  $("nav-purchases").onclick = () => showView("purchases");
   $("nav-settings").onclick = () => showView("settings");
   $("lib-more").onclick = () => { libShown += LIB_PAGE; buildLibrary(false); };
 
@@ -1483,6 +1539,7 @@
       if (location.hash === "#deseos") showView("wants");
       if (location.hash === "#biblioteca") showView("library");
       if (location.hash === "#logros") showView("badges");
+      if (location.hash === "#compras") showView("purchases");
       const deep = location.hash.match(/^#juego-(\d+)$/);  // enlace directo al detalle de un juego
       const wanted = deep && data.games.find((g) => g.appid === Number(deep[1]));
       if (wanted) { selected.games = wanted.appid; renderList(); renderDetail(wanted, "games"); }

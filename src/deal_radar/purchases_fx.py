@@ -63,3 +63,36 @@ def to_pesos(transactions: list, series: dict[date, float]) -> PesoSummary:
         out.first = min(out.first, t.day) if out.first else t.day
         out.last = max(out.last, t.day) if out.last else t.day
     return out
+
+
+def web_payload(transactions: list, summary, series: dict[date, float] | None, label: str | None, library: dict[str, int]) -> dict:
+    """Resumen de compras para la web: solo agregados (nada de medios de pago ni de la cuenta).
+    `summary` = purchases.summarize(transactions); `series` = cotización diaria (None = sin pesos)."""
+    from .purchases import hours_per_money
+
+    currencies = []
+    for cs in summary.by_currency.values():
+        currencies.append({
+            "currency": cs.currency, "spent": cs.spent, "refunded": cs.refunded, "net": cs.spent - cs.refunded,
+            "gifts": cs.gifts, "topups": cs.topups,
+            "by_month": sorted(cs.by_month.items()),
+            "top_games": sorted(cs.by_game.items(), key=lambda kv: -kv[1])[:15],
+            "cost_per_hour": [{"title": n, "paid": paid, "hours": h, "per_hour": ph} for n, paid, h, ph in hours_per_money(cs, library)],
+        })
+    pesos = None
+    if series and any(t.currency == "USD" for t in transactions):
+        p = to_pesos(transactions, series)
+        if p.converted:
+            pesos = {
+                "label": label, "spent": p.ars_spent, "refunded": p.ars_refunded, "net": p.net,
+                "usd_net": p.usd_spent - p.usd_refunded, "average_rate": p.average_rate,
+                "by_month": sorted(p.by_month.items()), "skipped": p.skipped,
+            }
+    return {
+        "count": summary.count,
+        "first": summary.first.isoformat() if summary.first else None,
+        "last": summary.last.isoformat() if summary.last else None,
+        "currencies": currencies,
+        "pesos": pesos,
+        "refunds": [{"day": t.day.isoformat() if t.day else None, "title": ", ".join(t.items) or "(sin nombre)", "amount": abs(t.total or 0), "currency": t.currency} for t in summary.refunds],
+    }

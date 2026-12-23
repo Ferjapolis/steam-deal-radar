@@ -227,6 +227,8 @@ def test_settings_validate_and_rebuild_on_min_cut_change(server):
     assert built[-1] == (70, "tarjeta") and call(port, "GET", "/api/status")[1]["settings"]["fx_kind"] == "tarjeta"
     assert call(port, "POST", "/api/settings", {"fx_kind": "none"})[0] == 200 and built[-1] == (70, "none")
     assert call(port, "POST", "/api/settings", {"fx_kind": "euro"})[0] == 400
+    assert call(port, "POST", "/api/settings", {"purchases_path": "no/existe.html"})[0] == 400
+    assert call(port, "POST", "/api/settings", {"purchases_path": ""})[0] == 200
 
 
 def test_lan_mode_needs_the_admin_token_only_for_remote_clients(server, monkeypatch):

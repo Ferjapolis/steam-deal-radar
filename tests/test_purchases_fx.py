@@ -5,8 +5,8 @@ from deal_radar.purchases import Transaction
 from deal_radar.purchases_fx import to_pesos
 
 
-def tx(day, kind, total, currency="USD"):
-    return Transaction(day, "", "Juego", kind, "", total, currency, "", None)
+def tx(day, kind, total, currency="USD", items=("Juego",)):
+    return Transaction(day, "", items, kind, "", total, currency, "", None)
 
 
 SERIES = {date(2024, 3, 15): 1000.0, date(2024, 3, 18): 1100.0}
@@ -56,3 +56,17 @@ def test_load_history_caches_and_falls_back_to_stale(tmp_path):
         assert load_history("nada", tmp_path, now, Client) == {}
     finally:
         fx.request_json = orig
+
+
+def test_web_payload_has_only_aggregates():
+    from deal_radar.purchases import summarize
+    from deal_radar.purchases_fx import web_payload
+
+    txs = [tx(date(2024, 3, 15), "purchase", 10.0, items=("Juego A",)), tx(date(2024, 3, 18), "refund", 4.0, items=("Juego A",))]
+    payload = web_payload(txs, summarize(txs), SERIES, "Dólar MEP", {"Juego A": 120})
+    usd = payload["currencies"][0]
+    assert usd["net"] == 6.0 and usd["top_games"] == [("Juego A", 6.0)] and usd["cost_per_hour"][0]["hours"] == 2.0
+    assert payload["pesos"]["net"] == 10 * 1000 - 4 * 1100 and payload["pesos"]["label"] == "Dólar MEP"
+    assert payload["refunds"][0]["amount"] == 4.0
+    assert "payment" not in str(payload).lower()
+    assert web_payload(txs, summarize(txs), None, None, {})["pesos"] is None
