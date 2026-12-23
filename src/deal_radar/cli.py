@@ -548,7 +548,7 @@ def _playtime(store: Store) -> dict:
     )
 
 
-def _achievements(store: Store, reports, library_prices: dict) -> dict | None:
+def _achievements(store: Store, reports, library_prices: dict, settings: Settings | None = None) -> dict | None:
     """Aporte y uso cruzado por integrante; el precio de lista sale de la wishlist y de las fotos."""
     prices = {a: p.regular or p.price for a, p in library_prices.items()}
     prices.update({r.appid: (r.regular or r.current_price) for r in reports if (r.regular or r.current_price)})
@@ -558,13 +558,25 @@ def _achievements(store: Store, reports, library_prices: dict) -> dict | None:
         for appid, (name, _) in lib.items():
             if name:
                 titles.setdefault(appid, name)
+    members = store.members()
+    purchases = {sid: txs for sid in members if (txs := store.purchases(sid))}
+    gifts_given = None
+    if purchases and settings is not None:
+        # a quién fue cada regalo se deduce de las bibliotecas (o de `deal-radar gift`): solo cuentan los que salieron
+        by_name = {members[sid]: lib for sid, lib in libraries.items() if sid in members}
+        folder = purchases_dir(settings.db_path)
+        gifts_to = {name: read_gifts_to(folder, sid) for sid, name in members.items()}
+        rows = attribute_gifts({members[sid]: txs for sid, txs in purchases.items()}, by_name, title_index(by_name, store.titles()), gifts_to, None)
+        gifts_given = Counter(r["buyer"] for r in rows if r["status"] != "self")
     return build_achievements(
-        members=store.members(),
+        members=members,
         libraries=libraries,
         wishlists=store.member_wishlists(),
         details=store.details(),
         prices=prices,
         titles=titles,
+        purchases=purchases,
+        gifts_given=gifts_given,
     )
 
 
@@ -670,7 +682,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
             for appid, points in store.price_series([a for a in _catalog_appids(store) if a not in wished], itad=False).items()
             if points
         }
-        achievements = _achievements(store, reports, library_prices)
+        achievements = _achievements(store, reports, library_prices, settings)
         purchases = _purchases_payload(store, settings, getattr(args, "purchases_path", ""), getattr(args, "fx_kind", None))
     finally:
         store.close()

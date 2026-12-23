@@ -1416,17 +1416,21 @@
       return [
         named(who), r.badges.map((b) => b.icon).join(" ") || "—", r.games, share,
         r.exclusive, `${r.provides} · ${money(r.provides_value)}`, `${r.borrows} · ${money(r.borrows_value)}`,
-        `${r.balance > 0 ? "+" : r.balance < 0 ? "−" : ""}${money(Math.abs(r.balance))}`, pair(r.benefits), pair(r.lenders),
+        `${r.balance > 0 ? "+" : r.balance < 0 ? "−" : ""}${money(Math.abs(r.balance))}`, pair(r.benefits), pair(r.lenders), r.gifts ?? "—",
       ];
     });
-    const t = table(["Integrante", "Logros", "Juegos", "Valor de su biblioteca", "Solo suyos", "Aporta (juegos · ahorro)", "Aprovecha (juegos · ahorro)", "Balance", "Le ahorra a", "Aprovecha de"], []);
+    const t = table(["Integrante", "Logros", "Juegos", "Valor de su biblioteca", "Solo suyos", "Aporta (juegos · ahorro)", "Aprovecha (juegos · ahorro)", "Balance", "Le ahorra a", "Aprovecha de", "Regalos a otros"], []);
     for (const cells of rows) {
       const tr = el("tr");
       for (const c of cells) { const td = el("td"); typeof c === "object" ? td.append(c) : (td.textContent = c); tr.append(td); }
       t.append(tr);
     }
     const hidden = a.members.filter((n) => !a.rows[n]?.visible);
-    body.replaceChildren(note, grid, el("h4", "Aporte y uso cruzado por integrante"), el("div", "", "scroll"), ...(hidden.length ? [el("p", `Sin biblioteca visible: ${hidden.join(", ")} (perfil privado o sin sync).`, "muted")] : []));
+    const buyers = a.purchases_members ?? [];
+    const buyNote = el("p", buyers.length
+      ? `Los logros de compras (Papá Noel, Cazaofertas, Veterano, Compulsivo, Arrepentido, Ballena) cuentan solo a quienes cargaron su historial: ${buyers.join(", ")}. Para sumar a otro integrante: deal-radar import-purchases.`
+      : "Los logros de compras (Papá Noel, Cazaofertas…) aparecen cuando cargás el historial de compras de algún integrante con deal-radar import-purchases.", "muted");
+    body.replaceChildren(note, buyNote, grid, el("h4", "Aporte y uso cruzado por integrante"), el("div", "", "scroll"), ...(hidden.length ? [el("p", `Sin biblioteca visible: ${hidden.join(", ")} (perfil privado o sin sync).`, "muted")] : []));
     body.querySelector(".scroll").style.maxHeight = "none";
     body.querySelector(".scroll").append(t);
   }

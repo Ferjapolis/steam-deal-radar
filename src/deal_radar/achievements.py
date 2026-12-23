@@ -9,11 +9,14 @@ suyo le ahorra la compra a otros.
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
+from datetime import date
 
 from .family import COVERED, coverage
 
 MIN_GAMES = 5  # menos juegos visibles que esto = biblioteca oculta o casi vacía; no compite
+MIN_DISCOUNTED = 5  # compras con descuento conocido para opinar sobre quién caza más ofertas
 
 
 @dataclass
@@ -32,6 +35,15 @@ class Stats:
     borrows_value: float = 0.0
     benefits: dict[str, int] = field(default_factory=dict)  # a quién le ahorra juegos
     lenders: dict[str, int] = field(default_factory=dict)  # de quién aprovecha juegos
+    # --- historial de compras (solo quien lo cargó)
+    has_purchases: bool = False
+    gifts: int = 0  # regalos que envió a otros
+    refunds: int = 0
+    ingame: int = 0  # compras dentro de juegos
+    discount_sum: int = 0
+    discount_n: int = 0
+    first_day: date | None = None
+    busiest_day: int = 0  # más compras (juegos y regalos) en un mismo día
 
 
 def _price(prices: dict[int, float], appid: int) -> float | None:
@@ -95,6 +107,28 @@ def compute_stats(
     return stats
 
 
+def purchase_stats(transactions: list, stats: Stats) -> None:
+    """Vuelca en `stats` lo que cuenta el historial de compras de un integrante."""
+    stats.has_purchases = True
+    per_day: Counter = Counter()
+    for t in transactions:
+        if t.day and (stats.first_day is None or t.day < stats.first_day):
+            if t.kind in ("purchase", "gift", "ingame", "refund"):
+                stats.first_day = t.day
+        if t.kind == "gift":
+            stats.gifts += 1
+        elif t.kind == "refund":
+            stats.refunds += 1
+        elif t.kind == "ingame":
+            stats.ingame += 1
+        if t.kind in ("purchase", "gift") and t.day:
+            per_day[t.day] += 1
+        if t.kind == "purchase" and t.discount_pct is not None:
+            stats.discount_sum += t.discount_pct
+            stats.discount_n += 1
+    stats.busiest_day = max(per_day.values(), default=0)
+
+
 @dataclass
 class Badge:
     id: str
@@ -106,6 +140,7 @@ class Badge:
     key: callable
     minimum: float = 1
     needs_priced: bool = False
+    needs_purchases: bool = False  # compite solo quien cargó su historial de compras
 
 
 def _badges() -> list[Badge]:
@@ -130,6 +165,21 @@ def _badges() -> list[Badge]:
               "shared_with_others", "pct", lambda s: s.shared_with_others / s.games if s.games else 0, minimum=0.01),
         Badge("sonador", "🌠", "El Soñador", "Más deseos que nadie del grupo tiene todavía.",
               "wishes_open", "count", lambda s: s.wishes_open, minimum=1),
+        # --- salen del historial de compras de cada uno
+        Badge("papanoel", "🎅", "Papá Noel", "El que más regalos mandó a otros por Steam.",
+              "gifts", "count", lambda s: s.gifts, minimum=1, needs_purchases=True),
+        Badge("cazaofertas", "🏷️", "El Cazaofertas", f"El mayor descuento promedio en sus compras (cuenta con {MIN_DISCOUNTED} compras con descuento conocido o más).",
+              "discount", "pct", lambda s: (s.discount_sum / s.discount_n / 100) if s.discount_n >= MIN_DISCOUNTED else 0,
+              minimum=0.01, needs_purchases=True),
+        Badge("veterano", "🎖️", "El Veterano", "La cuenta con la compra más antigua en su historial.",
+              "tenure", "years", lambda s: (date.today() - s.first_day).days if s.first_day else 0,
+              minimum=30, needs_purchases=True),
+        Badge("compulsivo", "🛍️", "El Compulsivo", "Más compras y regalos en un solo día.",
+              "busiest_day", "count", lambda s: s.busiest_day, minimum=3, needs_purchases=True),
+        Badge("arrepentido", "↩️", "El Arrepentido", "El que más reembolsos pidió.",
+              "refunds", "count", lambda s: s.refunds, minimum=1, needs_purchases=True),
+        Badge("ballena", "🐳", "La Ballena", "Más compras dentro de los juegos (microtransacciones, pases, DLC de juego).",
+              "ingame", "count", lambda s: s.ingame, minimum=1, needs_purchases=True),
     ]
 
 
@@ -140,6 +190,8 @@ def _fmt(value: float, kind: str) -> str:
         return f"{value:,.0f} h"
     if kind == "pct":
         return f"{value * 100:.0f}%"
+    if kind == "years":
+        return f"{value / 365.25:.1f} años"
     return f"{int(value)}"
 
 
@@ -151,20 +203,30 @@ def build_achievements(
     details: dict[int, dict],
     prices: dict[int, float],
     titles: dict[int, str] | None = None,
+    purchases: dict[str, list] | None = None,  # steamid -> transacciones (historial de compras cargado)
+    gifts_given: dict[str, int] | None = None,  # nombre -> copias regaladas a otros (sin las que se quedó)
 ) -> dict | None:
     """None si no hay bibliotecas. Si no, `members` (aporte/uso de cada uno) y `badges` (los logros)."""
     if not any(libraries.values()):
         return None
     stats = compute_stats(members=members, libraries=libraries, wishlists=wishlists, details=details, prices=prices)
     titles = titles or {}
+    for sid, transactions in (purchases or {}).items():
+        if transactions and sid in members:
+            who = members[sid]
+            purchase_stats(transactions, stats.setdefault(who, Stats()))
+            if gifts_given is not None:  # «compra como regalo» incluye las que el comprador se quedó
+                stats[who].gifts = gifts_given.get(who, 0)
     competing = {who: s for who, s in stats.items() if s.games >= MIN_GAMES}
+    buyers = {who: s for who, s in stats.items() if s.has_purchases}
     total_value = sum(s.value for s in competing.values()) or 1.0
     total_games = sum(s.games for s in competing.values()) or 1
 
     badges = []
     for badge in _badges():
+        pool = buyers if badge.needs_purchases else competing
         ranking = sorted(
-            ((who, badge.key(s)) for who, s in competing.items()),
+            ((who, badge.key(s)) for who, s in pool.items()),
             key=lambda item: (-item[1], item[0].lower()),
         )
         ranking = [(who, v) for who, v in ranking if v >= badge.minimum]
@@ -211,6 +273,9 @@ def build_achievements(
             "provides_games": [titles.get(a) or f"app {a}" for a in sorted(s.provides)[:12]],
             "borrows_games": [titles.get(a) or f"app {a}" for a in sorted(s.borrows)[:12]],
             "badges": held[who],
+            "has_purchases": s.has_purchases,
+            "gifts": s.gifts if s.has_purchases else None,
+            "refunds": s.refunds if s.has_purchases else None,
         }
     return {
         "members": [who for who in members.values()],
@@ -218,4 +283,5 @@ def build_achievements(
         "currency": "USD",
         "rows": rows,
         "badges": badges,
+        "purchases_members": [who for who in members.values() if stats.get(who) and stats[who].has_purchases],
     }

@@ -196,3 +196,31 @@ def test_achievements_cross_use_and_badges():
     assert winners["rico"] == "Tío" and winners["rata"] == "Rata" and winners["mecenas"] == "Tío"
     assert {"icon": "🐀", "title": "El Rata"} in rows["Rata"]["badges"]
     assert build_achievements(members={"1": "A"}, libraries={}, wishlists={}, details={}, prices={}) is None
+
+
+def test_purchase_badges_use_each_members_history():
+    from datetime import date
+
+    from deal_radar.achievements import build_achievements
+    from deal_radar.purchases import Transaction
+
+    def tx(day, kind, discount=None):
+        return Transaction(day, "", ("X",), kind, kind, 5.0, "USD", None, None, None, discount)
+
+    lib = {i: (f"J{i}", 60) for i in range(6)}
+    santa = [tx(date(2020, 1, d), "gift") for d in (1, 2, 3)] + [tx(date(2021, 5, d), "purchase", 80) for d in range(1, 6)] + [tx(date(2022, 1, 1), "refund"), tx(date(2022, 1, 2), "ingame")]
+    grinch = [tx(date(2024, 2, 2), "gift"), tx(date(2024, 2, 2), "purchase", 20), tx(date(2024, 2, 2), "purchase", 20)]
+    out = build_achievements(
+        members={"1": "Noel", "2": "Grinch", "3": "SinHistorial"},
+        libraries={"1": lib, "2": lib, "3": lib},
+        wishlists={}, details={}, prices={},
+        purchases={"1": santa, "2": grinch},
+        gifts_given={"Noel": 2, "Grinch": 1},  # 1 de los 3 regalos de Noel se lo quedó él
+    )
+    winners = {b["id"]: b["winners"] for b in out["badges"]}
+    assert winners["papanoel"] == ["Noel"] and winners["arrepentido"] == ["Noel"] and winners["ballena"] == ["Noel"]
+    assert winners["cazaofertas"] == ["Noel"]  # Grinch tiene solo 2 compras con descuento: no llega al mínimo
+    assert winners["veterano"] == ["Noel"] and winners["compulsivo"] == ["Grinch"]  # 3 en un día
+    assert out["purchases_members"] == ["Noel", "Grinch"]
+    assert out["rows"]["Noel"]["gifts"] == 2 and out["rows"]["SinHistorial"]["gifts"] is None
+    assert all("SinHistorial" not in b["winners"] for b in out["badges"] if b["id"] in winners and b["id"] in ("papanoel", "ballena"))
