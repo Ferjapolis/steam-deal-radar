@@ -16,6 +16,7 @@ from .family import FamilyInsights, build_family
 from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
+from .achievements import build_achievements
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .db import Store, snapshot_key
 from . import http as http_mod
@@ -377,6 +378,26 @@ def _playtime(store: Store) -> dict:
     )
 
 
+def _achievements(store: Store, reports, library_prices: dict) -> dict | None:
+    """Aporte y uso cruzado por integrante; el precio de lista sale de la wishlist y de las fotos."""
+    prices = {a: p.regular or p.price for a, p in library_prices.items()}
+    prices.update({r.appid: (r.regular or r.current_price) for r in reports if (r.regular or r.current_price)})
+    libraries = store.member_libraries()
+    titles = dict(store.titles())
+    for lib in libraries.values():
+        for appid, (name, _) in lib.items():
+            if name:
+                titles.setdefault(appid, name)
+    return build_achievements(
+        members=store.members(),
+        libraries=libraries,
+        wishlists=store.member_wishlists(),
+        details=store.details(),
+        prices=prices,
+        titles=titles,
+    )
+
+
 def _family_insights(store: Store) -> FamilyInsights | None:
     members = store.members()
     if not members:
@@ -411,6 +432,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
             for appid, points in store.price_series([a for a in _catalog_appids(store) if a not in wished], itad=False).items()
             if points
         }
+        achievements = _achievements(store, reports, library_prices)
     finally:
         store.close()
     return build_site(
@@ -424,6 +446,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         playtime=playtime,
         owned_hours=owned_hours,
         library_prices=library_prices,
+        achievements=achievements,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",

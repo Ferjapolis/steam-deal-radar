@@ -169,3 +169,30 @@ def test_library_entries_share_the_wishlist_card_shape():
     assert portal["hours_total"] == 3.0 and not portal["wished"]
     assert bare["details"] is None and bare["current_cut"] == 50 and bare["current_price"] == 5.0
     assert "library" not in playtime  # no se duplica en el resumen de juego
+
+
+def test_achievements_cross_use_and_badges():
+    from deal_radar.achievements import build_achievements
+
+    single = ["Un jugador", "Préstamo familiar"]
+    multi = single + ["Cooperativo"]
+    # Rico tiene 6 juegos caros (uno multijugador), Rata tiene 5 baratos y desea dos juegos de Rico
+    rico = {i: (f"R{i}", 60 * i) for i in range(1, 6)} | {6: ("Coop", 0)}
+    rata = {100 + i: (f"T{i}", 0) for i in range(5)}
+    out = build_achievements(
+        members={"1": "Tío", "2": "Rata", "3": "Oculto"},
+        libraries={"1": rico, "2": rata, "3": {}},
+        wishlists={"2": {1, 2, 6}, "1": set()},
+        details={1: {"categories": single}, 2: {"categories": single}, 6: {"categories": multi}},
+        prices={**{i: 50.0 for i in range(1, 6)}, 6: 40.0, **{100 + i: 5.0 for i in range(5)}},
+        titles={1: "Uno", 2: "Dos"},
+    )
+    rows = out["rows"]
+    assert rows["Rata"]["borrows"] == 2 and rows["Rata"]["borrows_value"] == 100.0  # el coop no cuenta
+    assert rows["Tío"]["provides"] == 2 and rows["Tío"]["benefits"] == {"Rata": 2}
+    assert rows["Tío"]["balance"] == 100.0 and rows["Rata"]["balance"] == -100.0
+    assert not rows["Oculto"]["competes"]
+    winners = {b["id"]: b["winner"] for b in out["badges"]}
+    assert winners["rico"] == "Tío" and winners["rata"] == "Rata" and winners["mecenas"] == "Tío"
+    assert {"icon": "🐀", "title": "El Rata"} in rows["Rata"]["badges"]
+    assert build_achievements(members={"1": "A"}, libraries={}, wishlists={}, details={}, prices={}) is None

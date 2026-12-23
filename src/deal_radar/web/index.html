@@ -4,18 +4,22 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Steam Deal Radar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
 <style>
-  :root { color-scheme: light dark; --bg: #f5f6f8; --card: #fff; --text: #1b1f24; --muted: #667085; --line: #e4e7ec; --buy: #16794a; --wait: #a15c00; --hard: #b42318; --info: #2563eb; }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #12151a; --card: #1b2028; --text: #e6e9ee; --muted: #98a2b3; --line: #2c333f; --buy: #4ade80; --wait: #fbbf24; --hard: #f87171; --info: #7aa7ff; }
-  }
-  :root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647; }
-  @media (prefers-color-scheme: dark) {
-    :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263; }
+  :root {
+    color-scheme: light;
+    --bg: #fdf0c8; --card: #fff8e1; --panel: #f4e4b4; --text: #3b2417; --muted: #7a5c43; --line: #e0cc97;
+    --ink: #3b2417; --orange: #ff7a1a; --yellow: #ffd23f; --blue: #1f9be6;
+    --buy: #11713f; --wait: #9a5200; --hard: #b42318; --info: #1561c9;
+    --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+    --pixel: "Space Mono", "Courier New", ui-monospace, monospace;
+    --body: "Space Mono", "Courier New", ui-monospace, monospace;
   }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
-  main { max-width: 900px; margin: 0 auto; }
+  main { max-width: min(1800px, 100%); margin: 0 auto; }
   h1 { margin: 0; font-size: 1.5rem; }
   .muted { color: var(--muted); font-size: .85rem; }
   #notice { border-left: 3px solid var(--wait); padding-left: 10px; }
@@ -29,7 +33,7 @@
   label.check { font-size: .85rem; color: var(--muted); display: flex; gap: 6px; align-items: center; }
   ul { list-style: none; padding: 0; }
   li { display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: space-between; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 8px; }
-  li .info { flex: 1 1 320px; }
+  li .info { flex: 1 1 420px; }
   li a { color: inherit; font-weight: 600; text-decoration: none; }
   li a:hover { text-decoration: underline; }
   .side { flex: 0 0 184px; align-self: flex-start; }
@@ -72,8 +76,19 @@
   table.t th, table.t td { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
   .scroll { max-height: 220px; overflow: auto; }
   h4 { margin: 14px 0 4px; }
+  .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 12px; }
+  .badge { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .badge h3 { margin: 0; font-size: 1rem; }
+  .badge .icon { font-size: 1.4rem; margin-right: 6px; vertical-align: middle; }
+  .badge .who { font-size: 1.25rem; font-weight: 700; margin: 6px 0 0; }
+  .badge .val { color: var(--muted); font-size: .85rem; }
+  .badge p { font-size: .8rem; color: var(--muted); margin: 6px 0; }
+  .badge ol { margin: 4px 0 0; padding-left: 18px; font-size: .8rem; }
+  .badge li { border: 0; background: none; padding: 0; margin: 2px 0; box-shadow: none; }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  .share { display: block; height: 6px; border-radius: 3px; margin-top: 3px; }
   .tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-  .tile { flex: 1 1 150px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+  .tile { flex: 1 1 170px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
   .tile b { display: block; font-size: 1.6rem; }
   .bars { display: grid; grid-template-columns: minmax(120px, 240px) 1fr auto; gap: 6px 10px; align-items: center; font-size: .85rem; margin-top: 8px; }
   .bars .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -84,11 +99,89 @@
   .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 0 14px; }
   .delta { font-variant-numeric: tabular-nums; }
   @media (max-width: 600px) { .side { flex-basis: 100%; } }
+
+  /* ===== tema retro 8-bit: crema, marrón oscuro, sombras duras y tipografía pixel ===== */
+  body {
+    font: 14px/1.5 var(--body);
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(circle, rgba(255,255,255,.55) 2px, transparent 2.5px),
+      radial-gradient(circle, rgba(224,204,151,.45) 2px, transparent 2.5px);
+    background-size: 36px 36px; background-position: 0 0, 18px 18px;
+    padding: 56px clamp(12px, 2.5vw, 40px) 24px;
+  }
+  body::before {  /* cinta de píxeles arriba */
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 32px; z-index: -1;
+    background:
+      repeating-linear-gradient(90deg, #5b3a24 0 16px, transparent 16px 48px, #ffd23f 48px 64px, transparent 64px 112px) 0 0 / 100% 16px no-repeat,
+      repeating-linear-gradient(90deg, transparent 0 16px, #3b2417 16px 32px, transparent 32px 80px, #ffe27a 80px 96px, transparent 96px 112px) 0 16px / 100% 16px no-repeat;
+  }
+  h1, h3, h4, .tile b, .badge .who, button b, .bars .val, th { font-family: var(--pixel); font-weight: 700; letter-spacing: 0; font-variant-numeric: tabular-nums; }
+  .hud {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    background: var(--card); border: 3px solid var(--ink); border-radius: 6px; box-shadow: 4px 4px 0 var(--ink);
+    padding: 8px 16px; margin-bottom: 10px;
+  }
+  h1 { font-size: 1.4rem; text-transform: uppercase; letter-spacing: .04em; }
+  .hearts { color: #e5383b; letter-spacing: .15em; text-shadow: 2px 2px 0 var(--ink); font-size: 1.1rem; }
+  #meta { margin: 8px 2px 0; }
+  .muted, summary { color: var(--muted); }
+  #notice { border-left: 4px solid var(--orange); background: var(--panel); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+
+  button, input, select {
+    border: 2px solid var(--ink); border-radius: 6px; background: var(--card); color: var(--text);
+    font-family: var(--body);
+  }
+  button { box-shadow: 3px 3px 0 var(--ink); transition: transform .06s, box-shadow .06s; }
+  button:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
+  button:active { transform: translate(3px, 3px); box-shadow: 0 0 0 var(--ink); }
+  button[aria-pressed="true"] { background: var(--orange); color: #fff; border-color: var(--ink); }
+  button[aria-pressed="true"] b { color: #fff; }
+  nav { flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
+  nav button { font-family: var(--pixel); font-weight: 700; text-transform: uppercase; letter-spacing: .02em; font-size: .85rem; padding: 7px 14px; }
+  input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible {
+    outline: 3px solid var(--blue); outline-offset: 2px;
+  }
+  input[type="checkbox"] { accent-color: var(--orange); width: 16px; height: 16px; }
+  label.check { color: var(--text); }
+
+  li, .chart, .tile, .badge {
+    background: var(--card); border: 3px solid var(--ink); border-radius: 8px; box-shadow: 4px 4px 0 var(--ink);
+  }
+  li { margin-bottom: 14px; padding: 14px 16px; }
+  .tile { background: var(--yellow); }
+  .tile b { font-size: 1.5rem; }
+  .cover { border: 2px solid var(--ink); border-radius: 4px; }
+  .chip { border: 2px solid var(--ink); border-radius: 6px; background: var(--card); padding: 0 8px; font-size: .72rem; }
+  .chip.want { background: #d9edff; border-color: var(--ink); color: var(--ink); }
+  .chip.owned { background: #cdeed7; border-color: var(--ink); color: var(--ink); }
+  .chip.warn { background: #ffd9d4; border-color: var(--ink); color: var(--ink); }
+  .chip.saga { background: #ffe9b8; border-color: var(--ink); color: var(--ink); }
+  .tag { font-family: var(--pixel); text-transform: uppercase; font-size: .78rem; }
+  .COMPRAR, .ESPERAR, .DIFÍCIL { text-shadow: none; }
+  .ext { color: var(--info); }
+  li a:hover { text-decoration-thickness: 3px; }
+  .price strong { font-family: var(--pixel); font-size: 1.15rem; }
+  details > summary { font-family: var(--pixel); font-weight: 700; font-size: .8rem; text-transform: uppercase; }
+
+  table.t th { background: var(--panel); border-bottom: 2px solid var(--ink); font-size: .75rem; padding: 4px 10px 4px 6px; }
+  table.t td { border-bottom: 1px dashed var(--line); padding-left: 6px; }
+  .track span, .share { border-radius: 0; box-shadow: inset 0 0 0 2px var(--ink); }
+  .tip { border: 2px solid var(--ink); border-radius: 6px; box-shadow: 3px 3px 0 var(--ink); background: var(--card); }
+  .dot { border: 2px solid var(--ink); border-radius: 2px; width: 12px; height: 12px; }
+  .grid { stroke: var(--line); }
+  .band { fill: var(--panel); opacity: .9; }
+  .badge:nth-child(odd) { background: #fff3c4; }
+  .badge .icon { filter: drop-shadow(2px 2px 0 rgba(59,36,23,.35)); }
+  .scroll { border: 2px solid var(--ink); border-radius: 6px; background: var(--card); padding: 4px 8px; }
+  #games, #lib-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); gap: 0 16px; align-items: start; }
+  @media (max-width: 600px) { .hud { padding: 6px 10px; } h1 { font-size: 1rem; } }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
 </head>
 <body>
 <main>
-  <h1>Steam Deal Radar</h1>
+  <header class="hud"><h1>Steam Deal Radar</h1><span class="hearts" aria-hidden="true">♥♥♥</span></header>
   <p class="muted" id="meta">Cargando…</p>
   <p class="muted" id="notice" hidden></p>
   <nav>
@@ -97,6 +190,7 @@
     <button id="nav-play" aria-pressed="false">Resumen de juego</button>
     <button id="nav-wants" aria-pressed="false">Deseos</button>
     <button id="nav-library" aria-pressed="false">Biblioteca</button>
+    <button id="nav-badges" aria-pressed="false">Logros</button>
   </nav>
   <section id="view-games">
   <div id="summary"></div>
@@ -145,6 +239,9 @@
     <p class="muted" id="lib-count"></p>
     <ul id="lib-list"></ul>
     <button id="lib-more" hidden>Mostrar más</button>
+  </section>
+  <section id="view-badges" hidden>
+    <div id="badges-body"></div>
   </section>
   <section id="view-wants" hidden>
     <div class="filters" id="wants-filters">
@@ -880,8 +977,67 @@
     $("lib-more").textContent = `Mostrar más (${games.length - libShown})`;
   }
 
+  // ---------- Logros: aporte y uso cruzado entre integrantes
+  let badgesBuilt = false;
+  function buildBadges() {
+    const a = data.achievements, body = $("badges-body");
+    if (badgesBuilt) return;
+    badgesBuilt = true;
+    if (!a) {
+      body.replaceChildren(el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env, hacé públicos los 'Detalles del juego' y corré sync.", "muted"));
+      return;
+    }
+    const order = data.playtime?.members ?? a.members;
+    const color = (who) => SERIES(Math.max(0, order.indexOf(who)));
+    const named = (who) => { const s = el("span"), d = el("span", "", "dot"); d.style.background = color(who); s.append(d, who); return s; };
+
+    const note = el("p", "", "muted");
+    note.textContent = `Steam no informa las horas que alguien juega con la copia de otro, así que el uso cruzado se mide por lo que sí se ve: ` +
+      `quién "aprovecha" (lo que desea ya está en la biblioteca de otro, sin multijugador y con Préstamo familiar) y quién "aporta" (sus juegos le ahorran la compra a otros). ` +
+      `Los valores son el precio de lista de los juegos con precio conocido; compiten solo quienes tienen ${a.min_games} juegos visibles o más.`;
+
+    const grid = el("div", "", "badges");
+    for (const b of a.badges) {
+      const card = el("div", "", "badge"), h = el("h3");
+      h.append(el("span", b.icon, "icon"), b.title);
+      const who = el("div", "", "who");
+      b.winners.length === 1 ? who.append(named(b.winners[0])) : who.append(`Empate: ${b.winners.join(", ")}`);
+      const list = el("ol");
+      for (const r of b.ranking.slice(0, 4)) { const li = el("li"); li.append(named(r.who), ` · ${r.value}`); list.append(li); }
+      card.append(h, who, el("div", b.value, "val"), el("p", b.blurb), list);
+      grid.append(card);
+    }
+
+    const money = (v) => `US$${Math.round(v).toLocaleString("es")}`;
+    const rows = a.members.filter((n) => a.rows[n]?.visible).map((who) => {
+      const r = a.rows[who];
+      const share = el("div");
+      share.append(`${money(r.value)} (${Math.round(r.value_share * 100)}%)`);
+      const bar = el("span", "", "share");
+      bar.style.width = `${Math.max(2, r.value_share * 100)}%`;
+      bar.style.background = color(who);
+      share.append(bar);
+      const pair = (obj) => Object.entries(obj).map(([n, c]) => `${n} (${c})`).join(", ") || "—";
+      return [
+        named(who), r.badges.map((b) => b.icon).join(" ") || "—", r.games, share,
+        r.exclusive, `${r.provides} · ${money(r.provides_value)}`, `${r.borrows} · ${money(r.borrows_value)}`,
+        `${r.balance > 0 ? "+" : r.balance < 0 ? "−" : ""}${money(Math.abs(r.balance))}`, pair(r.benefits), pair(r.lenders),
+      ];
+    });
+    const t = table(["Integrante", "Logros", "Juegos", "Valor de su biblioteca", "Solo suyos", "Aporta (juegos · ahorro)", "Aprovecha (juegos · ahorro)", "Balance", "Le ahorra a", "Aprovecha de"], []);
+    for (const cells of rows) {
+      const tr = el("tr");
+      for (const c of cells) { const td = el("td"); typeof c === "object" ? td.append(c) : (td.textContent = c); tr.append(td); }
+      t.append(tr);
+    }
+    const hidden = a.members.filter((n) => !a.rows[n]?.visible);
+    body.replaceChildren(note, grid, el("h4", "Aporte y uso cruzado por integrante"), el("div", "", "scroll"), ...(hidden.length ? [el("p", `Sin biblioteca visible: ${hidden.join(", ")} (perfil privado o sin sync).`, "muted")] : []));
+    body.querySelector(".scroll").style.maxHeight = "none";
+    body.querySelector(".scroll").append(t);
+  }
+
   function showView(name) {
-    for (const view of ["games", "history", "play", "wants", "library"]) {
+    for (const view of ["games", "history", "play", "wants", "library", "badges"]) {
       $(`view-${view}`).hidden = name !== view;
       $(`nav-${view}`).setAttribute("aria-pressed", name === view);
     }
@@ -889,12 +1045,14 @@
     if (name === "play") buildPlaytime();
     if (name === "wants") buildWants();
     if (name === "library") buildLibrary();
+    if (name === "badges") buildBadges();
   }
   $("nav-games").onclick = () => showView("games");
   $("nav-history").onclick = () => showView("history");
   $("nav-play").onclick = () => showView("play");
   $("nav-wants").onclick = () => showView("wants");
   $("nav-library").onclick = () => showView("library");
+  $("nav-badges").onclick = () => showView("badges");
   $("lib-more").onclick = () => { libShown += LIB_PAGE; buildLibrary(false); };
 
   fetch("data.json", { cache: "no-store" })
@@ -937,6 +1095,7 @@
       if (location.hash === "#resumen") showView("play");
       if (location.hash === "#deseos") showView("wants");
       if (location.hash === "#biblioteca") showView("library");
+      if (location.hash === "#logros") showView("badges");
     })
     .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
 </script>
