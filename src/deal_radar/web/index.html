@@ -188,6 +188,21 @@
   .badge ol { color: #fff; }
   .badge li { background: none; border: 0; padding: 0; margin: 2px 0; box-shadow: none; }
 
+  .form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+  .form label { font: 700 .72rem var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .form input[type="text"], .form input[type="password"], .form input[type="number"], .form input[type="time"] { padding: 7px 10px; min-width: 0; }
+  .form .grow { flex: 1 1 240px; }
+  button.primary { background: var(--ink); color: #fff; padding: 8px 16px; font: 700 .78rem var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  button.primary:hover { background: var(--pink); color: var(--ink); }
+  button.primary:disabled { opacity: .5; cursor: progress; background: var(--ink); color: #fff; }
+  button.small { padding: 3px 10px; font: 700 .7rem var(--mono); text-transform: uppercase; }
+  .msg { font: 500 .8rem var(--mono); margin: 6px 0 0; min-height: 1.2em; }
+  .msg.bad { color: var(--hard); }
+  .msg.ok { color: var(--buy); }
+  pre.log { background: var(--navy); color: #d9dcea; font: 400 .76rem/1.5 var(--mono); padding: 10px 12px; margin: 8px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; border: 2px solid var(--ink); }
+  .stat { font: 500 .85rem var(--mono); margin: 4px 0; }
+  .stat b { font-weight: 700; }
+  .cards2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 14px; align-items: start; }
   footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-top: 8px; padding-top: 18px; padding-bottom: 28px; border-top: 2px solid var(--ink); font: 400 .74rem var(--mono); }
   footer b { font: 400 1.2rem var(--display); text-transform: uppercase; }
   footer a { text-decoration: underline 2px var(--pink); }
@@ -216,6 +231,7 @@
     <button id="nav-wants" aria-pressed="false">Deseos</button>
     <button id="nav-library" aria-pressed="false">Biblioteca</button>
     <button id="nav-badges" aria-pressed="false">Logros</button>
+    <button id="nav-settings" aria-pressed="false">Ajustes</button>
   </nav>
   <section id="view-games">
   <div id="summary"></div>
@@ -265,6 +281,9 @@
     <ul id="lib-list"></ul>
     <button id="lib-more" hidden>Mostrar más</button>
   </section>
+  <section id="view-settings" hidden>
+    <div id="settings-body"></div>
+  </section>
   <section id="view-badges" hidden>
     <div id="badges-body"></div>
   </section>
@@ -290,7 +309,6 @@
   <b>Steam Deal Radar</b>
   <span>Datos: tienda de Steam · CheapShark · <a href="https://gg.deals/" target="_blank" rel="noopener">GG.deals</a> (mínimos históricos en tiendas oficiales)</span>
 </footer>
-<footer class="muted" style="text-align:center;margin:24px 0">Mínimos históricos: <a href="https://gg.deals/" target="_blank" rel="noopener">GG.deals</a> y CheapShark · reseñas y precios: Steam</footer>
 <script>
   const $ = (id) => document.getElementById(id);
   const el = (tag, text = "", className = "") => Object.assign(document.createElement(tag), { textContent: text, className });
@@ -1074,8 +1092,150 @@
     body.querySelector(".scroll").append(t);
   }
 
+  // ---------- Ajustes: sync manual y automático, integrantes, claves
+  let settingsTimer = null, wasRunning = false;
+  async function api(path, options = {}) {
+    const headers = { "Content-Type": "application/json" };
+    const token = sessionStorage.getItem("admin");
+    if (token) headers["X-Admin-Token"] = token;
+    const response = await fetch(path, { cache: "no-store", ...options, headers });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw Object.assign(new Error(body.error || `Error ${response.status}`), { status: response.status });
+    return body;
+  }
+  const when = (iso) => (iso ? new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" }) : "—");
+  const field = (label, input) => { const l = el("label", label); l.append(" ", input); return l; };
+  const say = (node, text, kind = "") => { node.textContent = text; node.className = `msg ${kind}`; };
+  const card = (title, ...nodes) => { const c = el("div", "", "chart"); c.append(el("h3", title), ...nodes); return c; };
+  const guard = async (msgNode, work, okText) => {
+    try { await work(); if (okText) say(msgNode, okText, "ok"); return true; }
+    catch (error) { say(msgNode, error.status === 401 ? `${error.message} Pegalo abajo, en "Código de administrador".` : error.message, "bad"); return false; }
+  };
+
+  async function buildSettings() {
+    const body = $("settings-body");
+    clearTimeout(settingsTimer);
+    let st;
+    try { st = await api("/api/status"); }
+    catch { body.replaceChildren(el("p", "Esta sección necesita el servidor de la web: abrí la página con uv run deal-radar web.", "muted")); return; }
+    const cards = [];
+
+    // sincronización
+    const status = el("p", "", "stat"), button = el("button", "Correr sync ahora", "primary"), log = el("pre", "", "log"), syncMsg = el("p", "", "msg");
+    const refreshSync = (s) => {
+      const j = s.sync;
+      status.replaceChildren();
+      status.append(j.running ? el("b", `Sincronizando (${j.trigger === "auto" ? "automático" : "manual"}) desde ${when(j.started_at)}…`)
+        : el("span", (j.last_ok ? `Último sync correcto: ${when(j.last_ok)}` : j.last_run ? `Último sync registrado: ${when(j.last_run)}` : "Todavía no hubo ningún sync.")
+          + (j.last_result === "error" ? " · el último intento falló, mirá el registro" : "")));
+      button.disabled = j.running;
+      log.hidden = !j.log.length;
+      log.textContent = j.log.join("\n");
+      log.scrollTop = log.scrollHeight;
+    };
+    button.onclick = () => guard(syncMsg, async () => { await api("/api/sync", { method: "POST", body: "{}" }); poll(); });
+    const auto = Object.assign(el("input"), { type: "checkbox", checked: st.auto.enabled });
+    const time = Object.assign(el("input"), { type: "time", value: st.auto.time, required: true });
+    const autoMsg = el("p", "", "msg");
+    const saveAuto = el("button", "Guardar", "primary");
+    saveAuto.onclick = () => guard(autoMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ auto_enabled: auto.checked, auto_time: time.value }) }), "Guardado.");
+    const autoRow = el("div", "", "form");
+    autoRow.append(field("Sync automático una vez al día", auto), field("a las", time), saveAuto);
+    const note = el("p", `Corre solo mientras esta web esté abierta, y no repite si ya hubo un sync correcto ese día${st.auto.next ? ` (próximo: ${when(st.auto.next)})` : ""}. Para que corra aunque la web esté cerrada, usá la tarea programada de Windows del README.`, "muted");
+    cards.push(card("Sincronización", status, button, syncMsg, log, el("h4", "Automático"), autoRow, autoMsg, note));
+    refreshSync(st);
+
+    // integrantes
+    const rows = el("table", "", "t"), head = el("tr");
+    head.append(...["Integrante", "Perfil", ""].map((h) => el("th", h)));
+    rows.append(head);
+    for (const m of st.members) {
+      const tr = el("tr"), del = el("button", "Quitar", "small");
+      del.onclick = async () => {
+        if (!confirm(`¿Quitar a ${m.name} del grupo? Sus datos se borran de la base en el próximo sync.`)) return;
+        if (await guard(memberMsg, () => api(`/api/members/${encodeURIComponent(m.name)}`, { method: "DELETE", body: "{}" }))) buildSettings();
+      };
+      const cell = el("td"); cell.append(del);
+      tr.append(el("td", m.name), el("td", `…${m.id_tail}`), cell);
+      rows.append(tr);
+    }
+    const memberMsg = el("p", "", "msg");
+    const nameIn = Object.assign(el("input"), { type: "text", placeholder: "Nombre", maxLength: 40, className: "" });
+    const profileIn = Object.assign(el("input"), { type: "text", placeholder: "Link del perfil, alias o SteamID64" });
+    const add = el("button", "Agregar", "primary");
+    const addForm = el("form", "", "form");
+    profileIn.className = "grow";
+    addForm.append(nameIn, profileIn, add);
+    addForm.onsubmit = async (event) => {
+      event.preventDefault();
+      add.disabled = true;
+      const ok = await guard(memberMsg, () => api("/api/members", { method: "POST", body: JSON.stringify({ name: nameIn.value, profile: profileIn.value }) }));
+      add.disabled = false;
+      if (ok) { nameIn.value = profileIn.value = ""; await buildSettings(); say($("settings-body").querySelector(".member-msg"), "Agregado. Corré un sync para traer su wishlist y su biblioteca.", "ok"); }
+    };
+    memberMsg.classList.add("member-msg");
+    cards.push(card("Integrantes", rows, el("h4", "Agregar"), addForm, memberMsg,
+      el("p", "Pegá el link de su perfil de Steam (steamcommunity.com/id/…). Su wishlist y \"Detalles del juego\" tienen que estar en Público.", "muted")));
+
+    // ajustes generales
+    const cut = Object.assign(el("input"), { type: "number", min: 1, max: 95, value: st.settings.min_cut });
+    const cutMsg = el("p", "", "msg"), saveCut = el("button", "Guardar", "primary");
+    saveCut.onclick = () => guard(cutMsg, async () => {
+      await api("/api/settings", { method: "POST", body: JSON.stringify({ min_cut: Number(cut.value) }) });
+    }, "Guardado: el resumen se armó de nuevo. Recargá la página para verlo.");
+    const cutRow = el("div", "", "form");
+    cutRow.append(field("Descuento objetivo (%)", cut), saveCut);
+    cards.push(card("Ajustes", cutRow, cutMsg,
+      el("p", `País de los precios: ${st.settings.country} · fuente de precios: ${st.source === "ITAD" ? "IsThereAnyDeal" : "tienda de Steam"}.`, "muted")));
+
+    // claves (solo escritura)
+    const keyInfo = {
+      STEAM_API_KEY: ["Steam", "Biblioteca y horas de cada integrante. Gratis en steamcommunity.com/dev/apikey."],
+      GGDEALS_API_KEY: ["GG.deals", "Mínimo histórico en tiendas oficiales. Gratis en gg.deals (cuenta > configuración)."],
+      ITAD_API_KEY: ["IsThereAnyDeal", "Historial de precios completo. Hoy no registra apps nuevas; dejala vacía."],
+    };
+    const keyRows = [];
+    for (const [name, [label, help]] of Object.entries(keyInfo)) {
+      const input = Object.assign(el("input"), { type: "password", placeholder: st.keys[name] ? "•••••••• (cargada; escribí para cambiarla)" : "Pegá la clave", autocomplete: "off" });
+      input.className = "grow";
+      const msg = el("p", "", "msg"), save = el("button", "Guardar", "primary"), clear = el("button", "Borrar", "small");
+      save.onclick = async () => { if (input.value.trim() && await guard(msg, () => api("/api/keys", { method: "POST", body: JSON.stringify({ [name]: input.value }) }), "Guardada.")) { input.value = ""; input.placeholder = "•••••••• (cargada)"; } };
+      clear.onclick = () => guard(msg, () => api("/api/keys", { method: "POST", body: JSON.stringify({ [name]: "" }) }), "Borrada.");
+      const row = el("div", "", "form");
+      row.append(el("span", `${label}: ${st.keys[name] ? "cargada" : "vacía"}`, `chip ${st.keys[name] ? "owned" : ""}`), input, save, ...(st.keys[name] ? [clear] : []));
+      keyRows.push(row, msg, el("p", help, "muted"));
+    }
+    cards.push(card("Claves de API", ...keyRows, el("p", "Se guardan en el archivo .env de esta máquina y nunca se vuelven a mostrar.", "muted")));
+
+    // código de administrador (solo con --lan)
+    if (st.needs_token) {
+      const token = Object.assign(el("input"), { type: "password", placeholder: "Código de la consola", value: sessionStorage.getItem("admin") ?? "", autocomplete: "off" });
+      const useIt = el("button", "Usar código", "primary"), msg = el("p", "", "msg");
+      useIt.onclick = () => { sessionStorage.setItem("admin", token.value.trim()); say(msg, "Listo. Probá de nuevo la acción.", "ok"); };
+      const row = el("div", "", "form"); row.append(token, useIt);
+      cards.push(card("Código de administrador", row, msg, el("p", "Si abriste la web con --lan, desde otro dispositivo los cambios piden el código que se imprime en la consola. Desde la misma PC no hace falta.", "muted")));
+    }
+
+    const grid = el("div", "", "cards2");
+    grid.append(...cards);
+    body.replaceChildren(grid, ...(st.rebuild_error ? [el("p", st.rebuild_error, "msg bad")] : []));
+
+    async function poll() {
+      try {
+        const s = await api("/api/status");
+        refreshSync(s);
+        if (wasRunning && !s.sync.running && s.sync.ok) { location.reload(); return; }
+        wasRunning = s.sync.running;
+      } catch { /* el servidor se reinició: se reintenta */ }
+      settingsTimer = setTimeout(poll, wasRunning ? 1500 : 8000);
+    }
+    wasRunning = st.sync.running;
+    settingsTimer = setTimeout(poll, wasRunning ? 1500 : 8000);
+    window.poll = poll;
+  }
+
   function showView(name) {
-    for (const view of ["games", "history", "play", "wants", "library", "badges"]) {
+    for (const view of ["games", "history", "play", "wants", "library", "badges", "settings"]) {
       $(`view-${view}`).hidden = name !== view;
       $(`nav-${view}`).setAttribute("aria-pressed", name === view);
     }
@@ -1084,6 +1244,8 @@
     if (name === "wants") buildWants();
     if (name === "library") buildLibrary();
     if (name === "badges") buildBadges();
+    clearTimeout(settingsTimer);
+    if (name === "settings") buildSettings();
   }
   $("nav-games").onclick = () => showView("games");
   $("nav-history").onclick = () => showView("history");
@@ -1091,6 +1253,7 @@
   $("nav-wants").onclick = () => showView("wants");
   $("nav-library").onclick = () => showView("library");
   $("nav-badges").onclick = () => showView("badges");
+  $("nav-settings").onclick = () => showView("settings");
   $("lib-more").onclick = () => { libShown += LIB_PAGE; buildLibrary(false); };
 
   fetch("data.json", { cache: "no-store" })
@@ -1139,6 +1302,7 @@
       if (location.hash === "#deseos") showView("wants");
       if (location.hash === "#biblioteca") showView("library");
       if (location.hash === "#logros") showView("badges");
+      if (location.hash === "#ajustes") showView("settings");
     })
     .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
 </script>

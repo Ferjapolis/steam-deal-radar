@@ -9,3 +9,5 @@ data/*.duckdb.wal
 reports/
 family.toml
 logs/
+data/web_*.json
+family.toml.bak

@@ -241,7 +241,7 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     assert "Juego 100" in out and "COMPRAR" in out and "Fuente provisional" in out
 
     served = []
-    monkeypatch.setattr(cli, "serve", lambda directory, port, open_browser, lan=False: served.append(directory))
+    monkeypatch.setattr(cli, "serve_app", lambda app, port, open_browser=True: served.append(app.out_dir))
     assert cli.main(["--env", str(env), "web", "--no-open"]) == 0
     assert (served[0] / "index.html").exists()
     data = json.loads((served[0] / "data.json").read_text(encoding="utf-8"))
@@ -376,7 +376,7 @@ def test_family_sync_and_web(tmp_path, monkeypatch):
     store.close()
 
     served = []
-    monkeypatch.setattr(cli, "serve", lambda directory, port, open_browser, lan=False: served.append(directory))
+    monkeypatch.setattr(cli, "serve_app", lambda app, port, open_browser=True: served.append(app.out_dir))
     assert cli.main(["--env", str(env), "web", "--no-open"]) == 0
     data = json.loads((served[0] / "data.json").read_text(encoding="utf-8"))
     assert data["family"]["members"] == ["Ana", "Fer"] and data["family"]["has_library"]

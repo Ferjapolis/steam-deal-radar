@@ -121,7 +121,16 @@ Cada `sync` suma un punto: cuanto más seguido lo corras, más útil es. Steam n
 
 ## Web
 
-`uv run deal-radar web` genera `reports/web/data.json` + `index.html` y los sirve solo en tu máquina (Ctrl+C para salir). Acepta `--min-cut`, `--lookback`, `--port` y `--no-open`. Los datos se calculan al arrancar: después de un `sync`, volvé a correrlo.
+`uv run deal-radar web` genera `reports/web/data.json` + `index.html` y los sirve solo en tu máquina (Ctrl+C para salir). Acepta `--min-cut`, `--lookback`, `--port` y `--no-open`. Los datos se calculan al arrancar y se rearman solos al terminar un sync hecho desde la web.
+
+La pestaña **Ajustes** reemplaza editar archivos a mano:
+
+- **Sincronización:** botón "Correr sync ahora" con el registro en vivo, y **sync automático una vez al día** (por defecto a las 16:00, configurable). Corre solo mientras la web esté abierta; no repite si ya hubo un sync correcto ese día (incluido el de la tarea programada de arriba) y, si falla, reintenta cada 30 minutos hasta 3 veces. Si necesitás que corra con la web cerrada, usá la tarea programada.
+- **Integrantes:** agregar (pegando el link del perfil, el alias o el SteamID64) y quitar. Edita `family.toml` y deja una copia en `family.toml.bak`. Después corré un sync para traer sus datos.
+- **Ajustes:** descuento objetivo (se guarda en `data/web_settings.json`).
+- **Claves de API:** se guardan en `.env` y la web nunca las vuelve a mostrar, solo si están cargadas.
+
+Con `--lan` las acciones que cambian algo piden, desde otro dispositivo, un código de administrador que se imprime en la consola al arrancar (o el que fijes en `WEB_ADMIN_TOKEN`); desde la misma PC no hace falta. Cualquiera en tu red puede igualmente *ver* el resumen.
 
 ## Cómo proyecta
 
