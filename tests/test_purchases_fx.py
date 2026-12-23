@@ -126,7 +126,7 @@ def test_games_table_links_titles_hours_and_payer():
     assert hades["appid"] == 7 and hades["reviews"]["percent"] == 98 and hades["owners"] == 2
     assert hades["members"]["Fer"]["hours"] == 2.5 and hades["members"]["Fer"]["paid"] == 5.0 and hades["members"]["Fer"]["saved"] == 15.0
     assert hades["members"]["Ana"]["paid"] is None and hades["members"]["Ana"]["hours"] == 1.0  # lo juega pero no lo pagó
-    assert rows["Regalo"]["members"]["Fer"]["gift"] and rows["Regalo"]["appid"] is None  # nadie lo tiene: sin asignar
+    assert rows["Regalo"]["members"]["Fer"]["out"][0]["to"] is None and rows["Regalo"]["appid"] is None  # nadie lo tiene: sin asignar
     assert rows["Dos Juegos B"]["members"]["Ana"]["paid"] is None  # reembolsado entero
     assert rows["Dos Juegos A"]["members"]["Ana"]["paid"] == 5.0  # el pedido se reparte entre sus juegos
 
@@ -189,3 +189,51 @@ def test_gift_recipient_is_saved_in_the_json_and_survives_reimport(tmp_path):
     assert set_gift_recipient(tmp_path, "1", "no existe", "Feli") == []
     set_gift_recipient(tmp_path, "1", "resident evil", None)
     assert read_gifts_to(tmp_path, "1") == {}
+
+
+def test_cart_with_the_same_game_twice_splits_between_me_and_a_recipient():
+    from deal_radar.purchases import summarize
+    from deal_radar.purchases_fx import attribute_gifts, games_table, gift_view, title_index
+
+    items = ["Shadows of Doubt", "The Ascent", "The Last Stand: Aftermath", "The Ascent"]
+    tx = {"Fer": [_tx(date(2026, 10, 5), "gift", items, 12.71, list_price=54.96, pct=77)]}
+    libs = {"Fer": {3: ("The Ascent", 300)}, "Feli": {1: ("Shadows of Doubt", 60)},
+            "Niko": {2: ("The Last Stand: Aftermath", 0), 3: ("The Ascent", 120)}}
+    rows = attribute_gifts(tx, libs, title_index(libs, {}))
+    got = sorted((r["title"], r["to"], r["status"]) for r in rows)
+    assert got == [("Shadows of Doubt", "Feli", "member"), ("The Ascent", "Fer", "self"), ("The Ascent", "Niko", "member"),
+                   ("The Last Stand: Aftermath", "Niko", "member")]
+    assert abs(sum(r["paid"] for r in rows) - 12.71) < 1e-9
+    # el total del integrante: una copia propia (cuenta como compra suya) y las otras tres regaladas
+    from collections import Counter
+
+    kept = Counter(r["key"] for r in rows if r["status"] == "self")
+    cs = summarize(tx["Fer"], None, kept).by_currency["USD"]
+    assert list(cs.by_game) == ["The Ascent"] and abs(cs.by_game["The Ascent"] - 12.71 / 4) < 1e-9 and abs(cs.gifts_kept - 12.71 / 4) < 1e-9
+    fer = gift_view(rows, "Fer")["totals"]["USD"]
+    assert abs(fer["kept"] - 12.71 / 4) < 1e-9 and abs(fer["given"] - 3 * 12.71 / 4) < 1e-9
+    table = {r["title"]: r for r in games_table(tx, libs, {}, {}, rows)}
+    ascent = table["The Ascent"]["members"]
+    assert abs(ascent["Fer"]["paid"] - 12.71 / 4) < 1e-9 and [o["to"] for o in ascent["Fer"]["out"]] == ["Niko"]
+    assert ascent["Niko"]["gift_from"] == "Fer" and ascent["Niko"]["paid"] is None  # quien recibe no paga
+
+
+def test_duplicate_copies_never_guess_when_there_are_more_candidates_than_copies():
+    from deal_radar.purchases_fx import attribute_gifts, title_index
+
+    libs = {"Fer": {}, "Feli": {7: ("Juego", 0)}, "Niko": {7: ("Juego", 0)}}
+    tx = {"Fer": [_tx(date(2026, 1, 1), "gift", ["Juego"], 5.0)]}
+    assert [r["status"] for r in attribute_gifts(tx, libs, title_index(libs, {}))] == ["unknown"]  # dos lo tienen, una copia
+    tx = {"Fer": [_tx(date(2026, 1, 1), "gift", ["Juego", "Juego"], 10.0)]}
+    assert sorted(r["to"] for r in attribute_gifts(tx, libs, title_index(libs, {}))) == ["Feli", "Niko"]  # dos copias, dos dueños
+    notes = attribute_gifts(tx, libs, title_index(libs, {}), {"Fer": {"Juego": ["Niko", "Fer"]}})
+    assert [(r["to"], r["status"]) for r in notes] == [("Niko", "member"), ("Fer", "self")]
+
+
+def test_gift_note_with_one_recipient_per_copy(tmp_path):
+    from deal_radar.purchases_import import read_gifts_to, set_gift_recipient, write_doc
+
+    write_doc(tmp_path, "1", {"member": "Fer", "steamid": "1", "transactions": [
+        {"date": "2026-01-01", "kind": "gift", "items": ["The Ascent", "The Ascent"], "total": 5.0, "currency": "USD"}]})
+    set_gift_recipient(tmp_path, "1", "ascent", ["Niko", "Fer"])
+    assert read_gifts_to(tmp_path, "1") == {"The Ascent": ["Niko", "Fer"]}

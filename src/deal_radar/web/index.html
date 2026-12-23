@@ -1336,16 +1336,16 @@
       if (!m) { td.textContent = "—"; return td; }
       const played = m.hours !== null && m.hours >= 0.1;
       const paid = m.paid !== null && m.paid > 0.005;
-      const top = el("div", played ? hours(m.hours) : paid ? (m.gift ? "regalo" : m.hours === null ? "no lo tiene" : "sin jugar") : m.refunded ? "reembolsado" : m.hours !== null ? "sin jugar" : "—");
-      const origin = m.gift_from ? `regalo de ${m.gift_from}` : m.gift ? (m.to ? `regalo para ${m.to}` : "regalo sin asignar") : "";
-      top.style.fontWeight = "600";
-      td.append(top);
-      if (paid) {
-        const bits = [`${origin ? `${origin} · ` : ""}${money(m.paid, m.currency)}`];
-        if (m.discount) bits.push(`−${m.discount} %`);
-        if (played && !m.gift) bits.push(`${money(m.paid / m.hours, m.currency)}/h`);  // lo que regalaste a otro no se mide con tus horas
-        td.append(el("div", bits.join(" · "), "muted"));
-      } else if (m.hours !== null) td.append(el("div", "no lo pagó", "muted"));
+      const line = (text, strong) => { const d = el("div", text, strong ? "" : "muted"); if (strong) d.style.fontWeight = "600"; td.append(d); };
+      if (m.gift_from) {  // quien recibe un regalo no lo pagó: solo quién se lo dio, cuándo y cuánto lo juega
+        line(`🎁 de ${m.gift_from}${m.gift_day ? ` · ${day(m.gift_day)}` : ""} · ${played ? hours(m.hours) : m.hours === null ? "no lo tiene" : "sin jugar"}`, true);
+      } else if (paid || m.hours !== null || m.refunded) {
+        line(played ? hours(m.hours) : paid ? (m.hours === null ? "no lo tiene" : "sin jugar") : m.refunded ? "reembolsado" : "sin jugar", true);
+        if (paid) line([money(m.paid, m.currency), ...(m.discount ? [`−${m.discount} %`] : []), ...(played ? [`${money(m.paid / m.hours, m.currency)}/h`] : [])].join(" · "));
+        else if (m.hours !== null) line("no lo pagó");
+      }
+      for (const o of m.out) line(`🎁 para ${o.to ?? "sin asignar"} · ${day(o.day)} · ${money(o.paid, m.currency)}${o.discount ? ` · −${o.discount} %` : ""}`);  // lo que regalaste no se mide con tus horas
+      if (!td.childNodes.length) td.textContent = "—";
       return td;
     };
     const render = () => {
@@ -1355,15 +1355,10 @@
       headRow.append(...["Juego", "Reseñas", "Comprado", "Descuento", "Ahorro", ...members, "En la familia"].map((h) => el("th", h)));
       t.append(headRow);
       for (const g of shown) {
-        const buyers = Object.values(g.members).filter((m) => m.paid !== null && m.paid > 0.005 && !m.gift_from);  // quien recibió un regalo no lo pagó
-        const dates = buyers.map((m) => m.day).filter(Boolean).sort();
-        const discount = Math.max(0, ...buyers.map((m) => m.discount || 0));
-        const savedBy = {};
-        for (const m of buyers) if (m.saved) savedBy[m.currency] = (savedBy[m.currency] || 0) + m.saved;
         const row = el("tr");
         row.append(el("td", g.title), el("td", g.reviews ? `${g.reviews.label}${g.reviews.percent ? ` (${g.reviews.percent} %)` : ""}` : "—"),
-          el("td", dates.length ? day(dates[0]) : "—"), el("td", discount ? `−${discount} %` : "—"),
-          el("td", Object.entries(savedBy).map(([c, v]) => money(v, c)).join(" + ") || "—"));
+          el("td", g.day ? day(g.day) : "—"), el("td", g.discount ? `−${g.discount} %` : "—"),
+          el("td", Object.entries(g.saved).map(([c, v]) => money(v, c)).join(" + ") || "—"));
         for (const name of members) row.append(cell(g.members[name]));
         row.append(el("td", g.owners ? `${g.owners} de ${members.length}` : "—"));
         t.append(row);

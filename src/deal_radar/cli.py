@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from collections import Counter
 from types import SimpleNamespace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -624,7 +625,7 @@ def _purchases_payload(store: Store, settings: Settings, path_text: str, fx_kind
     gifts_to = {m.name: read_gifts_to(folder, m.steamid) for m in members}
     per_member = {n: tx for n, (tx, _) in singles.items()}
     gift_rows = attribute_gifts(per_member, library_by_name, index, gifts_to, weights)
-    kept = {n: {g["key"] for g in gift_rows if g["buyer"] == n and g["status"] == "self"} for n in per_member}
+    kept = {n: Counter(g["key"] for g in gift_rows if g["buyer"] == n and g["status"] == "self") for n in per_member}
     everyone = {g["key"] for g in gift_rows}  # en la vista de todos, un regalo es gasto de la familia en ese juego
     views = {
         name: web_payload(tx, summarize(tx, weights, everyone if name == "Todos" else kept.get(name)), series,
@@ -806,11 +807,11 @@ def cmd_gift(settings: Settings, args: argparse.Namespace) -> int:
     """Anota a quién le regalaste un juego (el historial de Steam no lo dice) en el JSON del comprador."""
     recipient = None
     if not args.clear:
-        member = _member_by_name(settings, args.to)
-        if member is None:
-            console.print(f"[red]Falta --to con un integrante de family.toml.[/] Integrantes: {', '.join(m.name for m in settings.members())}.")
+        found = [_member_by_name(settings, name) for name in args.to or []]
+        if not found or None in found:
+            console.print(f"[red]Falta --to con integrantes de family.toml.[/] Integrantes: {', '.join(m.name for m in settings.members())}.")
             return 1
-        recipient = member.name
+        recipient = [m.name for m in found]
     buyers = [m for m in settings.members() if not args.sender or m.name.lower() == args.sender.lower()]
     if not buyers:
         console.print(f"[red]No conozco al integrante «{args.sender}».[/]")
@@ -821,7 +822,7 @@ def cmd_gift(settings: Settings, args: argparse.Namespace) -> int:
         if not (folder / f"{buyer.steamid}.json").exists():
             continue
         for title in set_gift_recipient(folder, buyer.steamid, args.title, recipient):
-            console.print(f"{buyer.name}: «{title}» " + (f"-> regalo para [bold]{recipient}[/]" if recipient else "-> sin destinatario anotado"))
+            console.print(f"{buyer.name}: «{title}» " + (f"-> regalo para [bold]{', '.join(recipient)}[/]" if recipient else "-> sin destinatario anotado"))
             done += 1
     if not done:
         console.print(f"[yellow]No encontré regalos que contengan «{args.title}» en data/purchases/.[/] Tiene que figurar como «Compra como regalo» en el historial importado.")
@@ -1067,7 +1068,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_gift = sub.add_parser("gift", help="anota a quién le regalaste un juego (Steam no lo informa); sin esto se deduce de las bibliotecas")
     p_gift.add_argument("title", help="parte del título del juego regalado")
-    p_gift.add_argument("--to", help="integrante que lo recibió")
+    p_gift.add_argument("--to", action="append", help="integrante que lo recibió; repetilo si compraste el mismo juego dos veces (una por copia, en orden; pasá tu nombre para la que te quedaste)")
     p_gift.add_argument("--from", dest="sender", help="quién lo compró (si se repite entre integrantes)")
     p_gift.add_argument("--clear", action="store_true", help="borrar la anotación y volver a deducirlo")
     p_gift.set_defaults(func=cmd_gift)

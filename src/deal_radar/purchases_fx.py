@@ -159,39 +159,52 @@ def attribute_gifts(
     per_member: dict[str, list],
     libraries: dict[str, dict[int, tuple[str | None, int]]],
     index: dict[str, int],
-    gifts_to: dict[str, dict[str, str]] | None = None,
+    gifts_to: dict[str, dict[str, str | list[str]]] | None = None,
     weights: dict[str, float] | None = None,
 ) -> list[dict]:
-    """Una fila por juego regalado, con quién lo recibió. El historial de Steam no dice a quién se le regaló,
-    así que se deduce de las bibliotecas: si un solo integrante (aparte del comprador) lo tiene, es suyo;
-    si solo lo tiene el comprador, se lo quedó (cuenta como compra propia). Lo que no se puede deducir
-    (nadie lo tiene todavía, o lo tienen varios) queda «sin asignar», salvo que se anote con `deal-radar gift`
-    (`gifts_to`: comprador -> {título: integrante}). Lo cobrado de un pedido se reparte por `weights`."""
+    """Una fila por copia de juego comprada como regalo, con quién la recibió. El historial de Steam no dice a
+    quién se regaló, así que se deduce de las bibliotecas: cada integrante (aparte del comprador) que tiene el
+    juego se lleva una copia; las que sobran son del comprador si lo tiene, o quedan «sin asignar». Así un
+    carrito con el mismo juego dos veces (uno para vos y otro para alguien) se reparte bien. Si hay más
+    candidatos que copias no se adivina. `gifts_to` (comprador -> {título: integrante o lista, una por copia})
+    manda sobre lo deducido y se anota con `deal-radar gift`. Lo cobrado de un pedido se reparte por `weights`."""
     from .purchases import normalize_title, split_shares
 
     rows = []
     for buyer, transactions in per_member.items():
-        manual = {normalize_title(k): v for k, v in (gifts_to or {}).get(buyer, {}).items()}
-        for t in transactions:
+        manual = {}
+        for title, who in (gifts_to or {}).get(buyer, {}).items():
+            manual[normalize_title(title)] = [who] if isinstance(who, str) else list(who)
+        copies: dict[str, list[dict]] = {}
+        for t in sorted(transactions, key=lambda t: t.day or date.min):
             if t.kind != "gift" or t.total is None or t.currency is None or t.day is None or not t.items:
                 continue
             for name, share in zip(t.items, split_shares(t, weights)):
                 key = normalize_title(name)
-                appid = index.get(key)
-                owners = [m for m, lib in libraries.items() if appid is not None and appid in lib]
-                others = [m for m in owners if m != buyer]
-                to = manual.get(key)
-                if to is not None:
-                    status = "self" if to == buyer else "member"
-                elif len(others) == 1:
-                    to, status = others[0], "member"
-                elif not others and buyer in owners:
-                    to, status = buyer, "self"
-                else:
-                    to, status = None, "unknown"
-                rows.append({"buyer": buyer, "title": name, "key": key, "day": t.day, "currency": t.currency,
-                             "paid": abs(t.total) * share, "list": (t.list_price or 0.0) * share, "discount": t.discount_pct,
-                             "to": to, "status": status, "manual": key in manual})
+                copies.setdefault(key, []).append({
+                    "buyer": buyer, "title": name, "key": key, "day": t.day, "currency": t.currency,
+                    "paid": abs(t.total) * share, "list": (t.list_price or 0.0) * share, "discount": t.discount_pct,
+                    "to": None, "status": None, "manual": False})
+        for key, group in copies.items():
+            appid = index.get(key)
+            owners = [m for m, lib in libraries.items() if appid is not None and appid in lib]
+            noted = manual.get(key, [])
+            for row, who in zip(group, noted):
+                row.update(to=who, status="self" if who == buyer else "member", manual=True)
+            rest = [r for r in group if r["status"] is None]
+            pool = [m for m in owners if m != buyer and m not in noted]
+            if len(pool) > len(rest):  # más candidatos que copias: no se adivina
+                for r in rest:
+                    r.update(to=None, status="unknown")
+            else:
+                for r, who in zip(rest, pool):
+                    r.update(to=who, status="member")
+                for r in rest[len(pool):]:
+                    if buyer in owners:
+                        r.update(to=buyer, status="self")
+                    else:
+                        r.update(to=None, status="unknown")
+        rows.extend(r for group in copies.values() for r in group)
     return rows
 
 
@@ -229,22 +242,28 @@ def games_table(
 ) -> list[dict]:
     """Una fila por juego que alguien compró, con todo lo que se puede vincular al título: reseñas, quién lo
     pagó (y cuánto, a qué precio de lista y con qué descuento) y las horas que jugó cada integrante.
-    Los regalos van a nombre de quien los recibió (con quién lo regaló) o, si se los quedó el comprador, como compra suya.
+    Por integrante, `paid` es lo que pagó por su copia (incluidos los regalos que se quedó), `out` las copias
+    que regaló a otros y `gift_from` quién le regaló la suya (sin costo: no la pagó).
     `per_member` = integrante -> transacciones; `libraries` = integrante -> {appid: (nombre, minutos)}."""
     from .purchases import normalize_title, split_shares
 
     index = title_index(libraries, titles)
     rows: dict[str, dict] = {}
 
+    def blank(currency: str | None) -> dict:
+        return {"paid": None, "currency": currency, "list": 0.0, "discount": None, "day": None, "refunded": False,
+                "hours": None, "out": [], "gift_from": None, "gift_day": None}
+
     def entry(member: str, name: str, currency: str) -> dict | None:
         key = normalize_title(name)
         row = rows.setdefault(key, {"title": name, "appid": index.get(key), "members": {}})
-        m = row["members"].setdefault(member, {"paid": 0.0, "currency": currency, "list": 0.0, "discount": None, "day": None,
-                                               "gift": False, "to": None, "gift_from": None, "refunded": False, "hours": None})
+        m = row["members"].setdefault(member, blank(currency))
+        if m["currency"] is None:
+            m["currency"] = currency
         return m if m["currency"] == currency else None  # otra moneda para el mismo juego: se queda con la primera
 
     def add(m: dict, amount: float, list_price: float, discount, day) -> None:
-        m["paid"] += amount
+        m["paid"] = (m["paid"] or 0.0) + amount
         if list_price:
             m["list"] += list_price
             m["discount"] = max(m["discount"] or 0, discount or 0)
@@ -260,7 +279,7 @@ def games_table(
                 if m is None:
                     continue
                 if t.kind == "refund":
-                    m["paid"] -= abs(t.total) * share
+                    m["paid"] = (m["paid"] or 0.0) - abs(t.total) * share
                     m["refunded"] = True
                 else:
                     add(m, abs(t.total) * share, (t.list_price or 0.0) * share, t.discount_pct, t.day)
@@ -271,33 +290,44 @@ def games_table(
                 add(buyer, g["paid"], g["list"], g["discount"], g["day"])
             continue
         if buyer is not None:
-            buyer["gift"] = True
-            buyer["to"] = g["to"]
-            add(buyer, g["paid"], g["list"], g["discount"], g["day"])
+            buyer["out"].append({"to": g["to"], "paid": g["paid"], "discount": g["discount"], "day": g["day"].isoformat(),
+                                 "saved": max(0.0, g["list"] - g["paid"]) if g["list"] else 0.0})
         if g["to"] is not None:
             receiver = entry(g["to"], g["title"], g["currency"])
             if receiver is not None:
                 receiver["gift_from"] = g["buyer"]
-                add(receiver, g["paid"], g["list"], g["discount"], g["day"])
+                receiver["gift_day"] = g["day"].isoformat()
 
     out = []
     for row in rows.values():
         appid = row["appid"]
         for member, lib in libraries.items():
             if appid is not None and appid in lib:
-                row["members"].setdefault(member, {"paid": None, "currency": None, "list": 0.0, "discount": None, "day": None,
-                                                   "gift": False, "to": None, "gift_from": None, "refunded": False,
-                                                   "hours": None})["hours"] = lib[appid][1] / 60
+                row["members"].setdefault(member, blank(None))["hours"] = lib[appid][1] / 60
+        days, discounts, saved = [], [], {}
         for m in row["members"].values():
             if m["paid"] is not None and m["paid"] <= 0.005 and m["refunded"]:
                 m["paid"] = None  # compra reembolsada entera: no se pagó
-            m["day"] = m["day"].isoformat() if m["day"] else None
             m["saved"] = max(0.0, m["list"] - m["paid"]) if m["list"] and m["paid"] else 0.0
+            if m["day"]:
+                days.append(m["day"].isoformat())
+                m["day"] = m["day"].isoformat()
+            if m["saved"]:
+                saved[m["currency"]] = saved.get(m["currency"], 0.0) + m["saved"]
+            if m["paid"] and m["discount"]:
+                discounts.append(m["discount"])
+            for o in m["out"]:
+                days.append(o["day"])
+                if o["discount"]:
+                    discounts.append(o["discount"])
+                if o["saved"]:
+                    saved[m["currency"]] = saved.get(m["currency"], 0.0) + o["saved"]
         review = reviews.get(appid) or {}
         out.append({"title": row["title"], "appid": appid,
                     "reviews": {"label": review.get("label"), "percent": review.get("percent")} if review.get("label") else None,
-                    "owners": sum(1 for lib in libraries.values() if appid in lib), "members": row["members"]})
-    out.sort(key=lambda r: max((m["day"] or "" for m in r["members"].values()), default=""), reverse=True)
+                    "owners": sum(1 for lib in libraries.values() if appid in lib), "members": row["members"],
+                    "day": min(days, default=None), "discount": max(discounts, default=None), "saved": saved})
+    out.sort(key=lambda r: r["day"] or "", reverse=True)
     return out
 
 

@@ -335,10 +335,12 @@ def split_shares(t: Transaction, weights: dict[str, float] | None = None) -> lis
 
 
 def summarize(
-    transactions: list[Transaction], weights: dict[str, float] | None = None, kept: set[str] | None = None
+    transactions: list[Transaction], weights: dict[str, float] | None = None, kept: dict[str, int] | set[str] | None = None
 ) -> HistorySummary:
     """`weights` reparte los pedidos con varios juegos por precio de lista (ver `split_shares`); `kept` =
-    títulos normalizados de regalos que el comprador se quedó: cuentan como compras suyas en el detalle por juego."""
+    título normalizado -> cuántas copias de regalo se quedó el comprador (un set vale «todas»): cuentan como
+    compras suyas en el detalle por juego. Si compró el mismo juego dos veces en un carrito, solo se cuentan las que se quedó."""
+    left = {k: 10**6 for k in kept} if isinstance(kept, (set, frozenset)) else dict(kept or {})
     by_currency: dict[str, CurrencySummary] = {}
     refunds, unrecognized = [], []
     kinds: dict[str, int] = defaultdict(int)
@@ -367,9 +369,11 @@ def summarize(
         if gift:
             cs.gifts += amount
         for name, share in zip(t.items or ("(sin nombre)",), split_shares(t, weights)):
-            if gift and normalize_title(name) not in (kept or ()):
-                continue
             if gift:
+                key = normalize_title(name)
+                if left.get(key, 0) <= 0:
+                    continue
+                left[key] -= 1
                 cs.gifts_kept += amount * share
             cs.by_game[name] = cs.by_game.get(name, 0.0) + sign * amount * share
     days = [t.day for t in transactions if t.day]

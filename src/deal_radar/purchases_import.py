@@ -156,19 +156,23 @@ def write_doc(directory: Path, steamid: str, doc: dict, *, force: bool = False) 
     return path, before
 
 
-def read_gifts_to(directory: Path, steamid: str) -> dict[str, str]:
-    """Título -> integrante que recibió ese regalo, anotado a mano con `deal-radar gift`."""
+def read_gifts_to(directory: Path, steamid: str) -> dict[str, str | list[str]]:
+    """Título -> integrante que recibió ese regalo (o la lista, una por copia, si se compró repetido),
+    anotado a mano con `deal-radar gift`."""
     path = directory / f"{steamid}.json"
     try:
         raw = json.loads(path.read_text(encoding="utf-8")).get("gifts_to")
     except (OSError, ValueError, AttributeError):
         return {}
-    return {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): [str(x) for x in v] if isinstance(v, list) else str(v) for k, v in raw.items()}
 
 
-def set_gift_recipient(directory: Path, steamid: str, query: str, recipient: str | None) -> list[str]:
-    """Anota (o borra, con `recipient=None`) quién recibió los regalos cuyo título contiene `query`.
-    Devuelve los títulos afectados. Solo toca `gifts_to`; el resto del archivo queda igual."""
+def set_gift_recipient(directory: Path, steamid: str, query: str, recipient: str | list[str] | None) -> list[str]:
+    """Anota (o borra, con `recipient=None`) quién recibió los regalos cuyo título contiene `query`. Con una
+    lista, un destinatario por copia comprada (el mismo juego dos veces en un carrito). Devuelve los títulos
+    afectados. Solo toca `gifts_to`; el resto del archivo queda igual."""
     from .purchases import normalize_title
 
     path = directory / f"{steamid}.json"
@@ -179,7 +183,7 @@ def set_gift_recipient(directory: Path, steamid: str, query: str, recipient: str
     gifts_to = dict(doc.get("gifts_to") or {})
     for title in sorted(titles):
         if recipient:
-            gifts_to[title] = recipient
+            gifts_to[title] = recipient[0] if isinstance(recipient, list) and len(recipient) == 1 else recipient
         else:
             gifts_to.pop(title, None)
     if titles:
