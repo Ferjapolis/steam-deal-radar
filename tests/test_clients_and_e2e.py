@@ -245,7 +245,7 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     assert cli.main(["--env", str(env), "web", "--no-open"]) == 0
     assert (served[0] / "index.html").exists()
     data = json.loads((served[0] / "data.json").read_text(encoding="utf-8"))
-    assert data["summary"] == {"COMPRAR": 1, "SIN DATOS": 1} and data["notice"]
+    assert data["summary"] == {"COMPRAR": 1, "SIN DATOS": 1} and data["notice"] is None
     assert data["games"][0]["title"] == "Juego 100"
     details = data["games"][0]["details"]
     assert details["description"] == 'Un "clásico"' and details["genres"] == ["Acción"]

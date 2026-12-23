@@ -527,7 +527,6 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",
-        notice=SNAPSHOT_NOTICE if snapshots else None,
     )
 
 

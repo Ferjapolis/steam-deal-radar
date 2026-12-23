@@ -23,7 +23,6 @@
   main { max-width: min(1800px, 100%); margin: 0 auto; }
   h1 { margin: 0; font-size: 1.5rem; }
   .muted { color: var(--muted); font-size: .85rem; }
-  #notice { border-left: 3px solid var(--wait); padding-left: 10px; }
   #summary { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; }
   button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px; cursor: pointer; text-align: left; }
   button[aria-pressed="true"] { border-color: var(--text); }
@@ -117,9 +116,9 @@
   .hero h1 { font-size: clamp(2.6rem, 6.4vw, 5rem); line-height: .93; margin: 0; max-width: 12ch; }
   .dot-pink { color: var(--pink); }
   .lead { font: 400 .95rem/1.5 var(--body); color: var(--text); max-width: 60ch; margin: 18px 0 0; }
-  .note { font: 400 .8rem/1.45 var(--mono); max-width: 70ch; margin: 10px 0 0; padding-left: 10px; border-left: 3px solid var(--pink); background: rgba(255,255,255,.35); }
   .strip { display: flex; gap: .55em; align-items: center; white-space: nowrap; overflow: hidden; background: var(--cyan); color: var(--ink); border-bottom: 2px solid var(--ink);
     padding: 9px clamp(12px, 2.5vw, 40px); font: 400 clamp(1rem, 2.6vw, 1.7rem)/1 var(--display); text-transform: uppercase; letter-spacing: .02em; }
+  .strip[hidden] { display: none; }
   .strip i { flex: 0 0 38px; height: .9em; background: repeating-linear-gradient(135deg, var(--ink) 0 3px, transparent 3px 7px); }
 
   .muted { color: var(--muted); }
@@ -206,10 +205,9 @@
     <p class="kicker">Radar de ofertas · wishlists y bibliotecas del grupo familiar</p>
     <h1>Steam Deal<br>Radar<span class="dot-pink">.</span></h1>
     <p class="lead" id="meta">Cargando…</p>
-    <p class="note" id="notice" hidden></p>
   </div>
 </header>
-<div class="strip" aria-hidden="true"><span>Ofertas</span> / <span>Historial</span> / <span>Deseos</span> / <span>Biblioteca</span> / <span>Logros</span> / <i></i></div>
+<div class="strip" id="strip" aria-label="Integrantes del grupo" hidden></div>
 <main>
   <nav>
     <button id="nav-games" aria-pressed="true">Juegos</button>
@@ -1100,8 +1098,13 @@
     .then((json) => {
       data = json;
       $("meta").textContent = `Generado el ${data.generated_on} · objetivo −${data.min_cut}% · ${data.source}`;
-      $("notice").textContent = data.notice ?? "";
-      $("notice").hidden = !data.notice;
+      const crew = data.family?.members ?? data.playtime?.members ?? [];
+      if (crew.length) {
+        const strip = $("strip");
+        for (const who of crew) strip.append(el("span", who), " / ");
+        strip.append(el("i"));
+        strip.hidden = false;
+      }
       $("search").oninput = renderList;
       fillSelect("genre", data.games.flatMap((g) => g.details?.genres ?? []));
       fillSelect("category", data.games.flatMap((g) => g.details?.categories ?? []));
