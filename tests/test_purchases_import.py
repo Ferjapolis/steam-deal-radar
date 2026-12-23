@@ -7,6 +7,7 @@ import pytest
 from openpyxl import Workbook
 from rich.console import Console
 
+from deal_radar.config import Settings
 from deal_radar import cli
 from deal_radar.db import Store
 from deal_radar.purchases import Transaction, payment_kind, read_history
@@ -171,3 +172,19 @@ def test_gift_row_keeps_the_real_payment_method_not_the_recipient():
       <td class="wht_type ">Compra como regalo Visa **10</td><td class="wht_total">$5.00 USD</td></tr></table>"""
     [t] = parse_history(row)
     assert t.kind == "gift" and payment_kind(t.payment) == "tarjeta"
+
+
+def test_web_purchases_tab_uses_stored_history_when_no_path_is_set(tmp_path, monkeypatch):
+    env, db = setup(tmp_path, monkeypatch)
+    settings = Settings.from_env(env)
+    store = Store(db)
+    try:
+        assert cli._purchases_payload(store, settings, "", "none") is None  # nadie tiene historial
+        store.replace_purchases(ANA, [Transaction(date(2025, 3, 1), "", ("Hades",), "purchase", "Compra", 12.0, "USD", "tarjeta")])
+        payload = cli._purchases_payload(store, settings, "", "none")  # Fer no tiene: toma el primero que sí
+        assert payload["member"] == "Ana" and payload["count"] == 1
+        assert payload["currencies"][0]["net"] == 12.0
+        assert "tarjeta" not in json.dumps(payload)  # solo agregados, nada de medios de pago
+        assert "No encuentro" in cli._purchases_payload(store, settings, str(tmp_path / "no.html"), "none")["error"]
+    finally:
+        store.close()

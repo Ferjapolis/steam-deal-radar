@@ -263,7 +263,9 @@ def test_sync_and_report_without_itad_key(tmp_path, monkeypatch, capsys):
     assert cli.main(["--env", str(env), "sync"]) == 0
     assert not any("include_reviews" in r.url.params.get("input_json", "") for r in calls)
     assert not any(r.url.host == "www.cheapshark.com" for r in calls)
-    assert any(r.url.host == "store.steampowered.com" for r in calls)  # el sync sí corrió
+    assert any(r.url.host.endswith("steampowered.com") for r in calls)  # el sync sí corrió (trae las wishlists)
+    assert not any("price_overview" in r.url.params.get("filters", "") for r in calls)  # precios consultados hace menos de 12 h
+    assert not any(r.url.host == "store.steampowered.com" and "appdetails" in r.url.path for r in calls)  # ni fichas ni precios repetidos
 
 
 def test_external_sources_survive_failures(tmp_path, monkeypatch):
@@ -414,7 +416,7 @@ def test_cheapshark_unknown_game_is_not_an_error():
 
 
 def test_cheapshark_sync_is_capped_and_resumes(tmp_path, monkeypatch):
-    monkeypatch.setattr(cli, "CHEAPSHARK_CALLS_PER_SYNC", 1 + 2 * 3)  # /stores + 3 juegos nuevos
+    monkeypatch.setattr(cli, "CHEAPSHARK_CALLS_PER_DAY", 1 + 2 * 3)  # /stores + 3 juegos nuevos
     calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -432,8 +434,32 @@ def test_cheapshark_sync_is_capped_and_resumes(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "fetch_reviews", lambda *a: {})
     cli._sync_external(store, client, "AR", datetime(2026, 1, 1))
     assert len(store.external("cheapshark")) == 3
-    cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 1))  # los 2 que faltan
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 1))  # mismo día: el presupuesto ya se gastó
+    assert len(store.external("cheapshark")) == 3
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 2))  # día nuevo: los 2 que faltan
     assert len(store.external("cheapshark")) == 5
+    store.close()
+
+
+def test_cheapshark_429_blocks_without_retrying_and_waits(tmp_path, monkeypatch):
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(429, json={"message": "blocked"})
+
+    store = Store(tmp_path / "x.duckdb")
+    store.replace_wishlist([WishlistItem(a, None, None) for a in range(1, 4)])
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    monkeypatch.setattr(cli.http_mod, "_sleep", lambda s: None)
+    monkeypatch.setattr(cli, "fetch_reviews", lambda *a: {})
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 10))
+    assert len(calls) == 1  # un solo intento, sin reintentos
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 11))  # dentro de la espera: ni se consulta
+    assert len(calls) == 1
+    cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 13))  # pasó la espera: vuelve a probar
+    assert len(calls) == 2
+    assert store.external("cheapshark") == {}
     store.close()
 
 

@@ -32,6 +32,8 @@ from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
 from .steam import (
+    INFO_BATCH,
+    PRICE_BATCH,
     WishlistUnavailable,
     fetch_app_info,
     fetch_details,
@@ -62,8 +64,8 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             _sync_purchases(store, settings)
 
             if not settings.itad_api_key:
-                _sync_store_prices(store, http, settings.country)
-                _sync_details(store, http, settings.country)
+                _sync_store_prices(store, http, settings.country, now, force=args.full)
+                _sync_details(store, http, settings.country, now, force=args.full)
                 _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
                 return 0
 
@@ -104,7 +106,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
         if missing:
             console.print(f"[yellow]{missing} juego(s) no se encontraron en IsThereAnyDeal.[/]")
         with make_client() as http:
-            _sync_details(store, http, settings.country)
+            _sync_details(store, http, settings.country, now, force=args.full)
             _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
         return 0
     finally:
@@ -160,25 +162,67 @@ def _sync_app_info(store: Store, http: httpx.Client, country: str, wishlist: set
     pending = sorted(wanted - set(known))
     if not pending:
         return
-    try:
-        with console.status(f"Datos de {len(pending)} juegos..."):
-            infos = fetch_app_info(http, pending, country)
-    except httpx.HTTPError:
-        console.print("[yellow]Steam cortó las consultas; los datos de sagas faltantes se piden en el próximo sync.[/]")
-        return
-    for appid in pending:
-        store.save_app_info(appid, infos.get(appid))
+    console.print(f"[dim]Datos de sagas: {len(wanted) - len(pending)} juegos ya estaban guardados; se piden {len(pending)}.[/]")
+    with console.status(f"Datos de {len(pending)} juegos..."):
+        for i in range(0, len(pending), INFO_BATCH):
+            batch = pending[i : i + INFO_BATCH]
+            try:
+                infos = fetch_app_info(http, batch, country)
+            except httpx.HTTPError:
+                console.print("[yellow]Steam cortó las consultas; los datos de sagas faltantes se piden en el próximo sync.[/]")
+                return
+            for appid in batch:  # cada lote se guarda apenas llega: si se corta, no se repite lo ya traído
+                store.save_app_info(appid, infos.get(appid))
 
 
-def _sync_store_prices(store: Store, http: httpx.Client, country: str) -> None:
-    """Fuente provisional sin ITAD: guarda una foto del precio actual de la tienda."""
+PRICE_CHECK = "price_check"  # external_data: cuándo se consultó el precio de cada juego y si tenía
+PRICE_MAX_AGE = timedelta(hours=12)  # un precio ya guardado hace menos de esto no se vuelve a pedir
+NO_PRICE_MAX_AGE = timedelta(days=3)  # los gratis, sin lanzar o no vendidos en tu país cambian poco
+DETAILS_UPCOMING_MAX_AGE = timedelta(days=3)  # la ficha de un juego sin lanzar todavía cambia
+
+
+def _stale_prices(store: Store, appids: list[int], now: datetime, force: bool) -> list[int]:
+    """Juegos cuyo precio vale la pena volver a pedir: nunca consultados o con la consulta vencida."""
+    if force:
+        return list(appids)
+    checks = store.external(PRICE_CHECK)
+    pending = []
+    for appid in appids:
+        saved = checks.get(appid)
+        if saved is None:
+            pending.append(appid)
+            continue
+        data, at = saved
+        if now - at >= (PRICE_MAX_AGE if data.get("priced") else NO_PRICE_MAX_AGE):
+            pending.append(appid)
+    return pending
+
+
+def _sync_store_prices(store: Store, http: httpx.Client, country: str, now: datetime, force: bool = False) -> None:
+    """Fuente provisional sin ITAD: guarda una foto del precio actual de la tienda.
+    Solo pide los juegos sin precio reciente; se recuerda también cuáles no tienen precio."""
     console.print("[yellow]Sin ITAD_API_KEY: guardo el precio actual de la tienda de Steam.[/]")
     appids = _catalog_appids(store)
-    with console.status("Consultando precios..."):
-        prices = fetch_prices(http, appids, country)
-        for appid, point in prices.items():
-            store.insert_history(snapshot_key(appid), [point])
-    console.print(f"Precios guardados: [bold]{len(prices)}[/] de {len(appids)} juegos.")
+    pending = _stale_prices(store, appids, now, force)
+    if not pending:
+        console.print(f"Precios al día: los {len(appids)} juegos se consultaron hace poco (no se pidió nada).")
+        return
+    saved = 0
+    with console.status("Consultando precios...") as status:
+        for i in range(0, len(pending), PRICE_BATCH):
+            batch = pending[i : i + PRICE_BATCH]
+            status.update(f"Precios {min(i + PRICE_BATCH, len(pending))}/{len(pending)}")
+            try:
+                prices = fetch_prices(http, batch, country)
+            except httpx.HTTPError:
+                console.print("[yellow]Steam cortó las consultas; los precios que faltan se piden en el próximo sync.[/]")
+                break
+            for appid, point in prices.items():
+                store.insert_history(snapshot_key(appid), [point])
+            for appid in batch:
+                store.save_external(appid, PRICE_CHECK, {"priced": appid in prices}, now)
+            saved += len(prices)
+    console.print(f"Precios guardados: [bold]{saved}[/] ({len(pending)} consultados, {len(appids) - len(pending)} ya estaban al día).")
 
 
 CATALOG_DETAILS_PER_SYNC = 150  # fichas de juegos que solo están en bibliotecas, por sync
@@ -196,12 +240,23 @@ def _catalog_appids(store: Store) -> list[int]:
     return appids
 
 
-def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
+def _details_stale(saved: dict, now: datetime, force: bool) -> bool:
+    """Una ficha de un juego sin lanzar se renueva cada tanto, no en cada sync."""
+    if not saved.get("coming_soon"):
+        return False
+    try:
+        age = now - datetime.fromisoformat(saved["fetched_at"])
+    except (KeyError, TypeError, ValueError):
+        return True  # sin fecha de consulta (fichas viejas): se pide una vez y queda fechada
+    return force or age >= DETAILS_UPCOMING_MAX_AGE
+
+
+def _sync_details(store: Store, http: httpx.Client, country: str, now: datetime, force: bool = False) -> None:
     """Baja la ficha (portada, descripción, géneros...) de los juegos que no la tienen.
-    Las de juegos sin lanzar se vuelven a pedir porque todavía cambian."""
+    Las de juegos sin lanzar se renuevan cada pocos días porque todavía cambian."""
     known = store.details()
     wishlist = store.wishlist_games()
-    pending = [g.appid for g in wishlist if g.appid not in known or known[g.appid].get("coming_soon")]
+    pending = [g.appid for g in wishlist if g.appid not in known or _details_stale(known[g.appid], now, force)]
     titled = {g.appid: g.title for g in wishlist}
     rest = [a for a in _catalog_appids(store) if a not in titled and a not in known]
     pending += rest[:CATALOG_DETAILS_PER_SYNC]  # la biblioteca se completa en varios syncs
@@ -217,7 +272,7 @@ def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
             except httpx.HTTPError:
                 console.print("[yellow]Steam cortó las consultas; las fichas que faltan se piden en el próximo sync.[/]")
                 break
-            store.save_details(game.appid, details)
+            store.save_details(game.appid, {**details, "fetched_at": now.isoformat(timespec="seconds")} if details else details)
             saved += 1
             if not game.title and details.get("name"):
                 store.save_title(game.appid, details["name"])
@@ -231,10 +286,22 @@ def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
 REVIEWS_MAX_AGE = timedelta(days=7)
 GGDEALS_MAX_AGE = timedelta(days=7)
 DEALS_MAX_AGE = timedelta(hours=20)
-# CheapShark bloquea por exceso de consultas: se pide de a una por segundo y con tope por
-# sync; los que faltan o están más viejos van primero, así la lista se completa en varios días.
-CHEAPSHARK_CALLS_PER_SYNC = 300
+# CheapShark bloquea por exceso de consultas: se pide de a una por segundo, con un presupuesto
+# por día (se descuenta entre todos los syncs del día) y, si bloquea, no se insiste por un rato.
+# Los que faltan o están más viejos van primero, así la lista se completa en varios días.
+CHEAPSHARK_CALLS_PER_DAY = 300
 CHEAPSHARK_PAUSE = 1.0
+CHEAPSHARK_BLOCK_WAIT = timedelta(hours=2)
+BUDGET_SOURCE = "cheapshark_budget"  # fila de external_data con appid 0: {"day", "calls", "blocked_until"}
+
+
+def _cheapshark_budget(store: Store, now: datetime) -> dict:
+    """Consultas ya gastadas hoy y, si CheapShark bloqueó hace poco, hasta cuándo no insistir."""
+    saved = store.external(BUDGET_SOURCE).get(0)
+    state = saved[0] if saved else {}
+    if state.get("day") != now.date().isoformat():
+        state = {"day": now.date().isoformat(), "calls": 0, "blocked_until": state.get("blocked_until")}
+    return state
 
 
 def _sync_external(
@@ -264,6 +331,21 @@ def _sync_external(
     if not pending:
         return
     pending.sort(key=lambda a: known[a][1] if a in known else datetime.min)
+    budget = _cheapshark_budget(store, now)
+    blocked_until = budget.get("blocked_until")
+    if blocked_until and now.isoformat() < blocked_until:
+        console.print(
+            f"[yellow]CheapShark bloqueó hace poco; no se consulta hasta {blocked_until[:16].replace('T', ' ')} "
+            f"({len(pending)} juegos pendientes).[/]"
+        )
+        return
+    if budget["calls"] >= CHEAPSHARK_CALLS_PER_DAY:
+        console.print(
+            f"CheapShark: ya se usaron las {CHEAPSHARK_CALLS_PER_DAY} consultas de hoy; "
+            f"quedan {len(pending)} juegos para mañana."
+        )
+        return
+    budget["blocked_until"] = None
     saved, calls = 0, 0
     try:
         stores = fetch_stores(http)
@@ -271,7 +353,7 @@ def _sync_external(
         with console.status("Consultando CheapShark...") as status:
             for appid in pending:
                 game_id = known[appid][0].get("game_id") if appid in known else None  # el gameID no cambia
-                if calls + (1 if game_id else 2) > CHEAPSHARK_CALLS_PER_SYNC:
+                if budget["calls"] + calls + (1 if game_id else 2) > CHEAPSHARK_CALLS_PER_DAY:
                     break
                 status.update(f"CheapShark {saved}/{len(pending)}")
                 if game_id is None and appid not in known:
@@ -285,8 +367,13 @@ def _sync_external(
                     calls += 1
                 store.save_external(appid, "cheapshark", data, now)
                 saved += 1
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        calls += 1  # la consulta que falló también cuenta
+        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 429:
+            budget["blocked_until"] = (now + CHEAPSHARK_BLOCK_WAIT).replace(microsecond=0).isoformat()
         console.print("[yellow]CheapShark cortó las consultas (límite de uso); el resto se pide en el próximo sync.[/]")
+    budget["calls"] += calls
+    store.save_external(0, BUDGET_SOURCE, budget, now)
     left = len(pending) - saved
     console.print(
         f"Precios de otras tiendas: [bold]{saved}[/] de {len(pending)} juegos"
@@ -495,25 +582,37 @@ def _family_insights(store: Store) -> FamilyInsights | None:
 
 
 def _purchases_payload(store: Store, settings: Settings, path_text: str, fx_kind: str | None) -> dict | None:
-    """Pestaña Compras: el HTML del historial se lee en cada armado y solo salen agregados."""
+    """Pestaña Compras, solo con agregados. Si en Ajustes hay una ruta se lee ese archivo en cada armado;
+    sin ruta se usa lo que cargó el sync desde data/purchases/ (el primer integrante que tenga historial)."""
     path_text = (path_text or "").strip().strip('"')
-    if not path_text:
-        return None
-    path = Path(path_text)
-    if not path.is_file():
-        return {"error": f"No encuentro el archivo {path}."}
-    try:
-        transactions, _ = read_history(path)
-    except ValueError as exc:
-        return {"error": str(exc)}
-    if not transactions:
-        return {"error": "No reconocí ninguna transacción: tiene que ser la página del historial de compras guardada como HTML completo."}
+    members = settings.members()
+    owner = members[0] if members else None
+    if path_text:
+        path = Path(path_text)
+        if not path.is_file():
+            return {"error": f"No encuentro el archivo {path}."}
+        try:
+            transactions, _ = read_history(path)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        if not transactions:
+            return {"error": "No reconocí ninguna transacción: tiene que ser la página del historial de compras guardada como HTML completo."}
+    else:
+        owner, transactions = None, []
+        for m in members:
+            transactions = store.purchases(m.steamid)
+            if transactions:
+                owner = m
+                break
+        if owner is None:
+            return None
     summary = summarize(transactions)
-    members = [m.steamid for m in settings.members()]
-    library = {n or str(a): mins for a, (n, mins) in store.member_libraries().get(members[0] if members else None, {}).items()}
+    library = {n or str(a): mins for a, (n, mins) in store.member_libraries().get(owner.steamid if owner else None, {}).items()}
     kind = fx_kind if fx_kind in FX_LABELS else (None if fx_kind == "none" else "bolsa")
     series = load_history(kind, settings.db_path.parent, utcnow(), make_client) if kind else None
-    return web_payload(transactions, summary, series, FX_LABELS.get(kind), library)
+    payload = web_payload(transactions, summary, series, FX_LABELS.get(kind), library)
+    payload["member"] = owner.name if owner and not path_text else None
+    return payload
 
 
 def _build_web(settings: Settings, args: argparse.Namespace) -> Path:

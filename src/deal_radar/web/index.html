@@ -1211,7 +1211,7 @@
   function buildPurchases() {
     const p = data.purchases, body = $("purchases-body");
     if (!p) {
-      body.replaceChildren(el("p", "Todavía no cargaste tu historial de compras. Guardá la página de Steam (cuenta > Ver historial de compras, con todo cargado) como HTML y poné su ruta en Ajustes > Historial de compras.", "muted"));
+      body.replaceChildren(el("p", "Todavía no hay historial de compras. Guardá la página de Steam (cuenta > Ver historial de compras, con todo cargado) como HTML, pasala con «deal-radar import-purchases archivo --member Nombre» y corré «sync». También podés poner la ruta del archivo en Ajustes > Historial de compras.", "muted"));
       return;
     }
     if (p.error) { body.replaceChildren(el("p", p.error, "muted")); return; }
@@ -1220,7 +1220,7 @@
     const day = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("es-AR") : "—");
     const tiles = el("div", "", "tiles");
     const tile = (big, small) => { const t = el("div", "", "tile"); t.append(el("b", big), document.createTextNode(small)); tiles.append(t); };
-    tile(String(p.count), `transacciones · ${day(p.first)} a ${day(p.last)}`);
+    tile(String(p.count), `transacciones${p.member ? ` de ${p.member}` : ""} · ${day(p.first)} a ${day(p.last)}`);
     for (const c of p.currencies) tile(money(c.net, c.currency), `neto en ${c.currency} (${money(c.spent, c.currency)} − ${money(c.refunded, c.currency)})`);
     if (p.pesos) {
       tile(peso(p.pesos.net), `neto en pesos al ${p.pesos.label} de cada día`);

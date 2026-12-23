@@ -68,7 +68,7 @@ uv run deal-radar sync --full         # re-baja todo el historial
 
 La web las muestra como chips en cada juego: reseñas (en rojo si son < 70% con ≥ 50 reseñas), mínimo histórico (verde si el precio de hoy lo iguala) y "Más barato en X" cuando otra tienda le gana a Steam. Sin clave de ITAD, el mínimo de CheapShark alimenta el veredicto COMPRAR (ver arriba); con clave se usa el historial de ITAD. Las reseñas son solo informativas.
 
-CheapShark limita las consultas, así que se piden de a una por segundo y hasta 300 por `sync`; los juegos pendientes (o con datos más viejos) van primero, y la lista completa se arma en unos días.
+CheapShark limita las consultas, así que se piden de a una por segundo y hasta 300 por día (el total se descuenta entre todos los syncs del día). Los juegos pendientes (o con datos más viejos) van primero, y la lista completa se arma en unos días. Si CheapShark bloquea (HTTP 429) no se reintenta ni se vuelve a consultar por 2 horas.
 
 ## Sync diario (Windows)
 
