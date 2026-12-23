@@ -122,7 +122,8 @@ def test_snapshots_use_external_lowest_ever(calendar):
     now = datetime(2026, 12, 10, 12)
     snap = lambda price: [PricePoint(ts=now, price=price, regular=20.0, cut=round(100 - price * 5))]
     low = (6.0, date(2024, 12, 1))
-    kw = dict(appid=1, title="X", priority=None, events=calendar, today=TODAY, min_cut=50, snapshots=True)
+    kw = dict(appid=1, title="X", priority=None, events=calendar, today=TODAY, min_cut=50, snapshots=True,
+              known_regular=20.0)
 
     # −30% (US$14): lejos del mínimo y del objetivo
     far = analyze_game(points=snap(14.0), known_low=low, **kw)
@@ -137,3 +138,28 @@ def test_snapshots_use_external_lowest_ever(calendar):
     assert near.verdict == Verdict.BUY
     full = [PricePoint(ts=now, price=5.0, regular=5.0, cut=0)]
     assert analyze_game(points=full, known_low=(5.0, None), **kw).verdict != Verdict.BUY
+
+
+def test_known_low_source_label_for_ggdeals(calendar):
+    from deal_radar.models import PricePoint
+    now = datetime(2026, 12, 10, 12)
+    pts = [PricePoint(ts=now, price=6.0, regular=20.0, cut=70)]
+    r = analyze_game(appid=1, title="X", priority=None, points=pts, events=calendar, today=TODAY,
+                     snapshots=True, known_low=(6.0, None), known_low_source="GG.deals", known_regular=20.0)
+    assert r.verdict == Verdict.BUY and "mínimo histórico en tiendas oficiales" in r.reason
+
+
+def test_known_low_is_translated_by_proportion_not_price(calendar):
+    from deal_radar.models import PricePoint
+    # Precio regional: lista local US$8 contra US$20 en EE. UU.; el mínimo de EE. UU. (US$12) fue −40%.
+    # En Argentina −40% son US$4.80: a −20% (US$6.40) todavía no es el mínimo, aunque ya cueste menos que US$12.
+    now = datetime(2026, 12, 10, 12)
+    kw = dict(appid=1, title="X", priority=None, events=calendar, today=TODAY, min_cut=50, snapshots=True,
+              known_low=(12.0, None), known_regular=20.0)
+    at_20 = analyze_game(points=[PricePoint(ts=now, price=6.4, regular=8.0, cut=20)], **kw)
+    assert at_20.verdict != Verdict.BUY and at_20.low_price == 4.8
+    at_40 = analyze_game(points=[PricePoint(ts=now, price=4.8, regular=8.0, cut=40)], **kw)
+    assert at_40.verdict == Verdict.BUY
+    # sin precio de lista de EE. UU. no se puede trasladar: no hay mínimo
+    kw.pop("known_regular")
+    assert analyze_game(points=[PricePoint(ts=now, price=4.8, regular=8.0, cut=40)], **kw).low_price is None

@@ -61,6 +61,7 @@ def build_site(
                 "details": details.get(r.appid) or None,
                 "reviews": (reviews or {}).get(r.appid) or None,
                 "shops": _shops_json((shops or {}).get(r.appid), r.current_price),
+                "at_low": _at_low(r),
                 "family": _game_family(family, r.appid, (owned_hours or {}).get(r.appid)),
             }
             for r in reports
@@ -108,15 +109,28 @@ def _library_json(playtime, details, reviews, shops, family, prices, reports) ->
     return out
 
 
+def _at_low(r) -> bool:
+    """Hoy está en su mínimo histórico (a 2% o menos). Con mínimos de EE. UU. el precio local ya viene
+    trasladado por proporción (ver analyze_game); no se compara contra el precio en dólares de allá."""
+    return bool(
+        r.current_cut
+        and r.low_price is not None
+        and r.current_price is not None
+        and r.current_price <= r.low_price * 1.02
+    )
+
+
 def _shops_json(shops: dict | None, steam_price: float | None) -> dict | None:
-    """Mínimo histórico (CheapShark) y la mejor oferta fuera de Steam, si hay una."""
-    if not shops or not shops.get("deals"):
+    """Mínimo histórico (GG.deals y CheapShark) y la mejor oferta fuera de Steam, si hay una."""
+    if not shops or not (shops.get("deals") or shops.get("official_low")):
         return None
-    others = [d for d in shops["deals"] if not d["is_steam"]]
+    others = [d for d in shops.get("deals", []) if not d["is_steam"]]
     best = others[0] if others else None  # vienen ordenadas por precio
     return {
         "lowest_ever": shops.get("lowest_ever"),
         "lowest_ever_at": shops.get("lowest_ever_at"),
+        "official_low": shops.get("official_low"),  # GG.deals: solo tiendas oficiales
+        "gg_url": shops.get("gg_url"),
         "best_other": best,
         "cheaper_than_steam": bool(best and steam_price is not None and best["price"] < steam_price - 0.005),
     }

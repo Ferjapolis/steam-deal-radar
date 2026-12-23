@@ -44,6 +44,7 @@ class Settings:
     itad_api_key: str | None
     steam_id64: str | None
     steam_api_key: str | None
+    ggdeals_api_key: str | None
     family_path: Path
     country: str
     history_since: str
@@ -58,6 +59,7 @@ class Settings:
             itad_api_key=env.get("ITAD_API_KEY") or None,
             steam_id64=env.get("STEAM_ID64") or None,
             steam_api_key=env.get("STEAM_API_KEY") or None,
+            ggdeals_api_key=env.get("GGDEALS_API_KEY") or None,
             family_path=Path(env.get("FAMILY_PATH", "family.toml")),
             country=env.get("COUNTRY", "AR"),
             history_since=env.get("HISTORY_SINCE", "2018-01-01T00:00:00Z"),

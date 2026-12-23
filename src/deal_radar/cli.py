@@ -18,6 +18,7 @@ from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .achievements import build_achievements
 from .cheapshark import fetch_game, fetch_stores, lookup_game
+from .ggdeals import fetch_prices as fetch_ggdeals
 from .db import Store, snapshot_key
 from . import http as http_mod
 from .http import make_client
@@ -55,7 +56,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             if not settings.itad_api_key:
                 _sync_store_prices(store, http, settings.country)
                 _sync_details(store, http, settings.country)
-                _sync_external(store, http, settings.country, now)
+                _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
                 return 0
 
             itad = ItadClient(settings.itad_api_key, http)
@@ -96,7 +97,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             console.print(f"[yellow]{missing} juego(s) no se encontraron en IsThereAnyDeal.[/]")
         with make_client() as http:
             _sync_details(store, http, settings.country)
-            _sync_external(store, http, settings.country, now)
+            _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
         return 0
     finally:
         store.close()
@@ -220,6 +221,7 @@ def _sync_details(store: Store, http: httpx.Client, country: str) -> None:
 
 
 REVIEWS_MAX_AGE = timedelta(days=7)
+GGDEALS_MAX_AGE = timedelta(days=7)
 DEALS_MAX_AGE = timedelta(hours=20)
 # CheapShark bloquea por exceso de consultas: se pide de a una por segundo y con tope por
 # sync; los que faltan o están más viejos van primero, así la lista se completa en varios días.
@@ -227,7 +229,9 @@ CHEAPSHARK_CALLS_PER_SYNC = 300
 CHEAPSHARK_PAUSE = 1.0
 
 
-def _sync_external(store: Store, http: httpx.Client, country: str, now: datetime) -> None:
+def _sync_external(
+    store: Store, http: httpx.Client, country: str, now: datetime, ggdeals_key: str | None = None
+) -> None:
     """Datos de fuentes sin clave: reseñas de Steam (se renuevan cada 7 días) y
     precios en otras tiendas de CheapShark (cada sync). Si una fuente falla se sigue sin ella."""
     appids = [g.appid for g in store.wishlist_games()]
@@ -243,6 +247,9 @@ def _sync_external(store: Store, http: httpx.Client, country: str, now: datetime
             for appid in pending:  # {} = sin reseñas todavía; se reintenta en 7 días
                 store.save_external(appid, "reviews", found.get(appid, {}), now)
             console.print(f"Reseñas actualizadas: [bold]{len(found)}[/] con reseñas de {len(pending)} juegos.")
+
+    if ggdeals_key:
+        _sync_ggdeals(store, http, ggdeals_key, appids, now)
 
     known = store.external("cheapshark")
     pending = [a for a in appids if a not in known or now - known[a][1] >= DEALS_MAX_AGE]
@@ -279,12 +286,46 @@ def _sync_external(store: Store, http: httpx.Client, country: str, now: datetime
     )
 
 
+def _sync_ggdeals(store: Store, http: httpx.Client, key: str, appids: list[int], now: datetime) -> None:
+    """Mínimo histórico en tiendas oficiales (GG.deals, 100 juegos por consulta; se renueva cada 7 días).
+    Se guarda también el precio de lista de EE. UU. (tienda de Steam) para comparar por proporción."""
+    known = store.external("ggdeals")
+    pending = [
+        a for a in appids
+        if a not in known or now - known[a][1] >= GGDEALS_MAX_AGE or (known[a][0] and "us_regular" not in known[a][0])
+    ]
+    if not pending:
+        return
+    try:
+        with console.status(f"Consultando GG.deals ({len(pending)} juegos)..."):
+            found = fetch_ggdeals(http, key, pending)
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        hint = " Revisá GGDEALS_API_KEY y que hayas confirmado el email de tu cuenta." if code in (400, 401, 403) else ""
+        console.print(f"[yellow]GG.deals respondió {code}; se sigue sin esa fuente.{hint}[/]")
+        return
+    except httpx.HTTPError:
+        console.print("[yellow]GG.deals no respondió; se reintenta en el próximo sync.[/]")
+        return
+    try:  # precio de lista de EE. UU.: sin él el mínimo no se puede trasladar a otro país
+        us_lists = fetch_prices(http, list(found), "US")
+    except httpx.HTTPError:
+        console.print("[yellow]Steam cortó las consultas de precios de EE. UU.; GG.deals se reintenta en el próximo sync.[/]")
+        return
+    for appid in pending:  # {} = GG.deals no lo conoce; se reintenta en 7 días
+        data = dict(found.get(appid, {}))
+        if data and appid in us_lists:
+            data["us_regular"] = us_lists[appid].regular
+        store.save_external(appid, "ggdeals", data, now)
+    console.print(f"GG.deals: mínimo histórico de [bold]{len(found)}[/] de {len(pending)} juegos.")
+
+
 def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:
     events = load_calendar(settings.calendar_path)
     snapshots = not settings.itad_api_key
     store = Store(settings.db_path)
     try:
-        lows = {a: _known_low(d) for a, (d, _) in store.external("cheapshark").items()}
+        lows = _known_lows(store)
         reports = []
         for game in store.wishlist_games():
             key = snapshot_key(game.appid) if snapshots else game.itad_id
@@ -300,13 +341,30 @@ def _build_reports(settings: Settings, args: argparse.Namespace, today: date) ->
                     min_cut=args.min_cut,
                     lookback=args.lookback,
                     snapshots=snapshots,
-                    known_low=lows.get(game.appid),
+                    known_low=lows[game.appid][:2] if game.appid in lows else None,
+                    known_low_source=lows[game.appid][2] if game.appid in lows else "CheapShark",
+                    known_regular=lows[game.appid][3] if game.appid in lows else None,
                 )
             )
     finally:
         store.close()
 
     return sort_reports(reports)
+
+
+def _known_lows(store: Store) -> dict[int, tuple[float, date | None, str, float]]:
+    """Mínimo histórico en EE. UU. por juego, con el precio de lista de EE. UU. para trasladarlo
+    a otro país por proporción: GG.deals (tiendas oficiales) si lo tiene; si no, CheapShark."""
+    lows: dict[int, tuple[float, date | None, str, float]] = {}
+    for appid, (data, _) in store.external("cheapshark").items():
+        low = _known_low(data)
+        retail = max((d["retail"] for d in data.get("deals") or []), default=None)
+        if low and retail:
+            lows[appid] = (*low, "CheapShark", retail)
+    for appid, (data, _) in store.external("ggdeals").items():
+        if data.get("retail_low") and data.get("us_regular"):
+            lows[appid] = (data["retail_low"], None, "GG.deals", data["us_regular"])
+    return lows
 
 
 def _known_low(shops: dict) -> tuple[float, date | None] | None:
@@ -422,6 +480,9 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         details = store.details()
         reviews = {a: d for a, (d, _) in store.external("reviews").items()}
         shops = {a: d for a, (d, _) in store.external("cheapshark").items()}
+        for appid, (gg, _) in store.external("ggdeals").items():
+            if gg.get("retail_low"):  # se suma a lo de CheapShark (o lo reemplaza si no hay)
+                shops[appid] = {**shops.get(appid, {}), "official_low": gg["retail_low"], "gg_url": gg.get("url")}
         family = _family_insights(store)
         history = _history(store, settings, reports, today)
         playtime = _playtime(store)

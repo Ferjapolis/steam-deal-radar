@@ -28,7 +28,7 @@ cp .env.example .env    # y completá STEAM_ID64 (e ITAD_API_KEY si tenés una)
 
 El registro de aplicaciones nuevas en IsThereAnyDeal está suspendido (prevén reabrirlo en el primer trimestre de 2027). Si `ITAD_API_KEY` está vacía, `sync` guarda una foto del precio actual de la tienda de Steam (`store.steampowered.com/api/appdetails`, sin clave y sin documentación oficial) y `report` trabaja con esas fotos:
 
-- **COMPRAR** si el descuento actual alcanza `--min-cut` **o** el precio está a ≤ 2% del mínimo histórico de CheapShark (el más barato en cualquier tienda, en US$; ver *Reseñas y otras tiendas*). Ese mínimo puede estar por debajo de lo que Steam llegó a cobrar en tu país, y como compara precios y no porcentajes, un juego con precio regional más alto que el de EE. UU. difícilmente lo iguale.
+- **COMPRAR** si el descuento actual alcanza `--min-cut` **o** el precio está a ≤ 2% del mínimo histórico (GG.deals si hay clave, si no CheapShark; ver *Reseñas y otras tiendas*). Esos mínimos son de EE. UU. y los precios regionales de Steam son distintos, así que no se comparan precios: el mínimo se traslada a tu tienda con la misma proporción (mínimo ÷ precio de lista de EE. UU.).
 - Una estacional cuenta para proyectar solo si corriste `sync` mientras estaba activa, y hacen falta dos.
 - Si la última foto tiene más de 2 días, el juego sale como **POCOS DATOS** hasta que vuelvas a correr `sync`.
 
@@ -63,6 +63,7 @@ uv run deal-radar sync --full         # re-baja todo el historial
 `sync` suma dos fuentes sin clave (si fallan, el sync sigue sin ellas):
 
 - **Reseñas de Steam** (`IStoreBrowseService`): etiqueta, total y % positivo. Se renuevan cada 7 días.
+- **GG.deals** (opcional, con `GGDEALS_API_KEY` en `.env`): **mínimo histórico en tiendas oficiales** (sin key shops), 100 juegos por consulta, se renueva cada 7 días. Gratis para uso personal, con crédito a GG.deals en la web. No soporta Argentina: se consulta la región `us` (US$). Si hay clave, su mínimo manda sobre el de CheapShark en el veredicto COMPRAR (usa además el precio de lista de EE. UU. de la tienda de Steam para trasladarlo por proporción).
 - **CheapShark**: **mínimo histórico** y precio en otras tiendas (GOG, Humble, etc.), siempre en US$. Se renuevan en cada `sync` (como mucho una vez cada 20 h).
 
 La web las muestra como chips en cada juego: reseñas (en rojo si son < 70% con ≥ 50 reseñas), mínimo histórico (verde si el precio de hoy lo iguala) y "Más barato en X" cuando otra tienda le gana a Steam. Sin clave de ITAD, el mínimo de CheapShark alimenta el veredicto COMPRAR (ver arriba); con clave se usa el historial de ITAD. Las reseñas son solo informativas.

@@ -427,3 +427,59 @@ def test_cheapshark_sync_is_capped_and_resumes(tmp_path, monkeypatch):
     cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 1))  # los 2 que faltan
     assert len(store.external("cheapshark")) == 5
     store.close()
+
+
+# --- GG.deals ---------------------------------------------------------------------
+
+def ggdeals_handler(request: httpx.Request) -> httpx.Response:
+    assert request.url.host == "api.gg.deals" and request.url.params["region"] == "us"
+    if request.url.params["key"] != "buena":
+        return httpx.Response(400, json={"success": False, "data": {"message": "You need to confirm your email address."}})
+    ids = request.url.params["ids"].split(",")
+    assert len(ids) <= 100
+    known = {"1": {"title": "Uno", "url": "https://gg.deals/game/uno/", "prices": {
+        "currentRetail": "5.00", "currentKeyshops": None, "historicalRetail": "2.50",
+        "historicalKeyshops": "1.00", "currency": "USD"}}}
+    return httpx.Response(200, json={"success": True, "data": {i: known.get(i) for i in ids}})
+
+
+def test_ggdeals_parses_and_batches():
+    from deal_radar.ggdeals import fetch_prices as gg_prices
+
+    client = httpx.Client(transport=httpx.MockTransport(ggdeals_handler))
+    found = gg_prices(client, "buena", [1, 2] + list(range(10, 230)))  # 3 lotes
+    assert found == {1: {"retail_low": 2.5, "keyshop_low": 1.0, "retail_now": 5.0,
+                         "currency": "USD", "url": "https://gg.deals/game/uno/"}}
+
+
+def test_ggdeals_sync_stores_and_wins_over_cheapshark(tmp_path):
+    store = Store(tmp_path / "x.duckdb")
+    store.replace_wishlist([WishlistItem(1, None, None), WishlistItem(2, None, None)])
+    deals = [{"store": "Steam", "is_steam": True, "price": 5.0, "retail": 10.0, "cut": 50, "deal_id": "x"}]
+    store.save_external(1, "cheapshark", {"game_id": "9", "lowest_ever": 0.5, "lowest_ever_at": None, "deals": deals})
+    store.save_external(2, "cheapshark", {"game_id": "8", "lowest_ever": 3.0, "lowest_ever_at": None, "deals": deals})
+    def handler(request):
+        if request.url.host == "store.steampowered.com":
+            assert request.url.params["cc"] == "US"
+            return httpx.Response(200, json={"1": {"success": True, "data": {"price_overview": {
+                "currency": "USD", "initial": 1000, "final": 500, "discount_percent": 50}}}})
+        return ggdeals_handler(request)
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    cli._sync_ggdeals(store, client, "buena", [1, 2], datetime(2026, 1, 1))
+    assert store.external("ggdeals")[2][0] == {}  # GG.deals no lo conoce: se guarda vacío
+    lows = cli._known_lows(store)
+    assert lows[1] == (2.5, None, "GG.deals", 10.0)  # manda GG.deals, con la lista de EE. UU.
+    assert lows[2] == (3.0, None, "CheapShark", 10.0)  # sin dato de GG.deals: CheapShark (lista de sus ofertas)
+    # dentro de los 7 días no vuelve a consultar
+    cli._sync_ggdeals(store, httpx.Client(transport=httpx.MockTransport(lambda r: 1 / 0)), "buena", [1, 2], datetime(2026, 1, 3))
+    store.close()
+
+
+def test_ggdeals_bad_key_does_not_break_sync(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "console", Console(width=250, force_terminal=False))
+    store = Store(tmp_path / "x.duckdb")
+    client = httpx.Client(transport=httpx.MockTransport(ggdeals_handler))
+    cli._sync_ggdeals(store, client, "mala", [1], datetime(2026, 1, 1))  # no debe levantar
+    assert store.external("ggdeals") == {}
+    store.close()
