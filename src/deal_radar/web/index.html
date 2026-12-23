@@ -203,11 +203,68 @@
   .stat { font: 500 .85rem var(--mono); margin: 4px 0; }
   .stat b { font-weight: 700; }
   .cards2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 14px; align-items: start; }
+  /* ===== tres columnas 20 / 50 / 30: filtros, tarjetas de tamaño fijo y detalle ===== */
+  .split { display: grid; grid-template-columns: 20fr 50fr 30fr; gap: 18px; align-items: start; }
+  .split[hidden] { display: none; }
+  .split > aside { position: sticky; top: 64px; max-height: calc(100vh - 78px); overflow: auto; }
+  .filters-col h4 { margin: 0 0 8px; }
+  .filters-col h4 ~ h4 { margin-top: 18px; }
+  .stack { display: flex; flex-direction: column; gap: 8px; }
+  .stack[hidden] { display: none; }
+  .stack input:not([type=checkbox]), .stack select { width: 100%; }
+  #sagas-box { margin: 0 0 10px; }
+  .stack .check { color: var(--text); }
+  .filters-col #summary { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 0; }
+  .filters-col #summary button { min-width: 0; padding: 6px 10px; }
+  .filters-col #summary button b { font-size: 1.6rem; }
+  .list-col { min-width: 0; }
+  ul.cards { margin: 0; padding: 0; }
+  li.card { --h: 158px; display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 0 14px; height: var(--h); margin: 0 0 10px; padding: 10px 12px; overflow: hidden; cursor: pointer; align-items: start; }
+  li.card:hover { background: var(--panel); }
+  li.card.sel { outline: 4px solid var(--pink); outline-offset: -4px; background: #fff; }
+  .cside { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .cside .cover { width: 176px; height: 82px; aspect-ratio: auto; object-fit: cover; flex: none; }
+  .cover.ph { background: var(--panel) repeating-linear-gradient(135deg, transparent 0 6px, rgba(18,20,31,.06) 6px 12px); }
+  .cgenres { display: flex; gap: 4px; overflow: hidden; max-height: 24px; }
+  .cgenres .chip { margin: 0; white-space: nowrap; }
+  .cside .icons { margin: 0; font-size: 1rem; line-height: 1.2; white-space: nowrap; overflow: hidden; }
+  .cbody { display: flex; flex-direction: column; min-width: 0; height: calc(var(--h) - 20px); }
+  .chead { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; }
+  .chead .title { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 0; font: 400 1.18rem/1.15 var(--display); text-transform: uppercase; letter-spacing: .01em;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
+  .chead .title:hover { color: var(--pink); }
+  .chead .price { flex: none; margin: 0; }
+  .chead .price strong { font-size: 1.3rem; }
+  .cbody .reason { font-size: .78rem; margin: 2px 0 0; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+  .cmeta { display: flex; flex-wrap: wrap; gap: 2px 4px; max-height: 50px; overflow: hidden; margin-top: 4px; }
+  .cmeta .chip { margin: 0; white-space: nowrap; }
+  .clinks { margin-top: auto; display: flex; justify-content: flex-end; gap: 6px; }
+  .clinks a { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border: 2px solid var(--ink); color: var(--ink); background: var(--card); text-decoration: none; }
+  .clinks a:hover { background: var(--pink); }
+  .clinks svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .detail-col { background: var(--card); border: 2px solid var(--ink); padding: 14px; min-height: 120px; }
+  .detail-col:empty::before { content: "Elegí un juego para ver todo su detalle acá: descripción, reseñas, quién lo tiene, historial de precios."; color: var(--muted); font: 500 .85rem var(--mono); }
+  .detail-col .close { float: right; border: 2px solid var(--ink); background: var(--card); padding: 0 9px; font: 700 1.1rem/1.5 var(--mono); cursor: pointer; }
+  .detail-col .cover { width: 100%; height: auto; aspect-ratio: 460 / 215; object-fit: cover; display: block; margin: 0 0 10px; }
+  .detail-col .dtitle { font: 400 1.7rem/1.05 var(--display); text-transform: uppercase; margin: 4px 0 8px; }
+  .detail-col .dline { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+  .detail-col .price { margin: 0; }
+  .detail-col h4 { margin: 14px 0 6px; }
+  .detail-col p { margin: 6px 0; font-size: .88rem; }
+  .detail-col .dlinks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 10px 0; }
+  .detail-col .chart { border-width: 2px; margin-top: 12px; padding: 10px; }
+  @media (max-width: 1100px) {
+    .split { grid-template-columns: 1fr; }
+    .split > aside { position: static; max-height: none; }
+    .filters-col #summary { grid-template-columns: repeat(4, 1fr); }
+    .detail-col { display: none; }
+    .detail-col.open { display: block; position: fixed; inset: 0; z-index: 30; overflow: auto; border: 0; background: var(--bg); padding: 16px; }
+  }
+  @media (max-width: 560px) { li.card { grid-template-columns: 120px minmax(0, 1fr); } .cside .cover { width: 120px; height: 56px; } .filters-col #summary { grid-template-columns: 1fr 1fr; } }
   footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-top: 8px; padding-top: 18px; padding-bottom: 28px; border-top: 2px solid var(--ink); font: 400 .74rem var(--mono); }
   footer b { font: 400 1.2rem var(--display); text-transform: uppercase; }
   footer a { text-decoration: underline 2px var(--pink); }
 
-  #games, #lib-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); gap: 0 16px; align-items: start; }
   @media (max-width: 600px) { .circle { width: 70vw; top: -30px; } .barcode { display: none; } .strip i { display: none; } nav button { padding: 8px 10px 6px; font-size: .7rem; } }
   @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
@@ -233,26 +290,33 @@
     <button id="nav-badges" aria-pressed="false">Logros</button>
     <button id="nav-settings" aria-pressed="false">Ajustes</button>
   </nav>
-  <section id="view-games">
-  <div id="summary"></div>
-  <details id="sagas-box" hidden>
-    <summary>Sagas que el grupo ya juega y todavía le faltan juegos</summary>
-    <ul id="sagas"></ul>
-  </details>
-  <div class="filters">
-    <input id="search" type="search" placeholder="Buscar juego…" aria-label="Buscar juego">
-    <select id="genre" aria-label="Género"><option value="">Todos los géneros</option></select>
-    <select id="category" aria-label="Categoría"><option value="">Todas las categorías</option></select>
-  </div>
-  <div class="filters family" id="family-filters" hidden>
-    <select id="sort" aria-label="Orden">
-      <option value="verdict">Orden: veredicto</option>
-      <option value="interest">Orden: interés del grupo</option>
-    </select>
-    <select id="member" aria-label="Deseado por"><option value="">Deseado por: todos</option></select>
-    <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los ya cubiertos (no hace falta comprarlos)</label>
-  </div>
-  <ul id="games"></ul>
+  <section id="view-games" class="split">
+    <aside class="filters-col" aria-label="Filtros">
+      <h4>Veredicto</h4>
+      <div id="summary"></div>
+      <h4>Filtros</h4>
+      <div class="stack">
+        <input id="search" type="search" placeholder="Buscar juego…" aria-label="Buscar juego">
+        <select id="genre" aria-label="Género"><option value="">Todos los géneros</option></select>
+        <select id="category" aria-label="Categoría"><option value="">Todas las categorías</option></select>
+      </div>
+      <div class="stack" id="family-filters" hidden>
+        <select id="sort" aria-label="Orden">
+          <option value="verdict">Orden: veredicto</option>
+          <option value="interest">Orden: interés del grupo</option>
+        </select>
+        <select id="member" aria-label="Deseado por"><option value="">Deseado por: todos</option></select>
+        <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los ya cubiertos (no hace falta comprarlos)</label>
+      </div>
+    </aside>
+    <div class="list-col">
+      <details id="sagas-box" hidden>
+        <summary>Sagas que el grupo ya juega y todavía le faltan juegos</summary>
+        <ul id="sagas"></ul>
+      </details>
+      <ul id="games" class="cards"></ul>
+    </div>
+    <aside class="detail-col" id="detail-games" aria-live="polite"></aside>
   </section>
   <section id="view-play" hidden>
     <div class="filters" id="play-filters" hidden>
@@ -260,26 +324,30 @@
     </div>
     <div id="play-body"></div>
   </section>
-  <section id="view-library" hidden>
-    <div class="filters">
-      <input id="lib-search" type="search" placeholder="Buscar en la biblioteca…" aria-label="Buscar en la biblioteca">
-      <select id="lib-member" aria-label="Integrante"><option value="">Todo el grupo</option></select>
-      <select id="lib-genre" aria-label="Género"><option value="">Todos los géneros</option></select>
-      <select id="lib-category" aria-label="Categoría"><option value="">Todas las categorías</option></select>
-      <select id="lib-sort" aria-label="Orden">
-        <option value="title">Orden: nombre</option>
-        <option value="hours">Orden: más horas</option>
-        <option value="price">Orden: precio hoy</option>
-      </select>
+  <section id="view-library" class="split" hidden>
+    <aside class="filters-col" aria-label="Filtros de la biblioteca">
+      <h4>Filtros</h4>
+      <div class="stack">
+        <input id="lib-search" type="search" placeholder="Buscar en la biblioteca…" aria-label="Buscar en la biblioteca">
+        <select id="lib-member" aria-label="Integrante"><option value="">Todo el grupo</option></select>
+        <select id="lib-genre" aria-label="Género"><option value="">Todos los géneros</option></select>
+        <select id="lib-category" aria-label="Categoría"><option value="">Todas las categorías</option></select>
+        <select id="lib-sort" aria-label="Orden">
+          <option value="title">Orden: nombre</option>
+          <option value="hours">Orden: más horas</option>
+          <option value="price">Orden: precio hoy</option>
+        </select>
+        <label class="check"><input type="checkbox" id="lib-unplayed"> Solo sin jugar</label>
+        <label class="check"><input type="checkbox" id="lib-sale"> En oferta hoy</label>
+        <label class="check"><input type="checkbox" id="lib-wished"> También en deseos</label>
+      </div>
+    </aside>
+    <div class="list-col">
+      <p class="muted" id="lib-count"></p>
+      <ul id="lib-list" class="cards"></ul>
+      <button id="lib-more" hidden>Mostrar más</button>
     </div>
-    <div class="filters">
-      <label class="check"><input type="checkbox" id="lib-unplayed"> Solo sin jugar</label>
-      <label class="check"><input type="checkbox" id="lib-sale"> En oferta hoy</label>
-      <label class="check"><input type="checkbox" id="lib-wished"> También en deseos</label>
-    </div>
-    <p class="muted" id="lib-count"></p>
-    <ul id="lib-list"></ul>
-    <button id="lib-more" hidden>Mostrar más</button>
+    <aside class="detail-col" id="detail-lib" aria-live="polite"></aside>
   </section>
   <section id="view-settings" hidden>
     <div id="settings-body"></div>
@@ -362,21 +430,6 @@
     return box;
   }
 
-  function extra(details) {
-    const box = el("div");
-    const facts = [
-      details.developers.join(", "),
-      details.coming_soon ? `Sin lanzar (${details.release_date})` : details.release_date,
-      details.metacritic ? `Metacritic ${details.metacritic}` : "",
-      details.is_free ? "Gratis" : "",
-    ].filter(Boolean);
-    box.append(el("div", facts.join(" · "), "muted"));
-    const more = el("details");
-    more.append(el("summary", "Descripción"), el("p", details.description));
-    box.append(more);
-    return box;
-  }
-
   function market(game) {
     const box = el("div");
     const r = game.reviews;
@@ -434,41 +487,156 @@
     return box;
   }
 
-  function row(game) {
-    const item = el("li"), info = el("div", "", "info");
-    const store = `https://store.steampowered.com/app/${game.appid}/`;
-    const external = (text, href, className = "") => {
-      const a = el("a", text, className);
-      Object.assign(a, { href, target: "_blank", rel: "noopener" });
-      return a;
-    };
-    const side = el("div", "", "side");
-    const image = game.details?.image?.startsWith("https://") ? game.details.image
-      : game.verdict === "BIBLIOTECA" ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appid}/header.jpg` : null;
-    if (image) {
-      const cover = el("img", "", "cover");
-      Object.assign(cover, { src: image, alt: "", loading: "lazy" });
-      cover.onerror = () => cover.remove();
-      const wrap = external("", store);
-      wrap.setAttribute("aria-label", `${game.title} en Steam`);
-      wrap.append(cover);
-      side.append(wrap);
+  // Iconos de los enlaces (abajo a la derecha de la tarjeta)
+  const ICONS = {
+    store: "M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9h18M9 20v-6h6v6",
+    app: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
+    deals: "M3 12V3h9l9 9-9 9zM7.5 7.5h.01",
+    cart: "M3 4h2l2.5 11h11L21 7H6M9 20h.01M18 20h.01",
+  };
+  function linkIcon(kind, label, href) {
+    const a = el("a");
+    Object.assign(a, { href, target: "_blank", rel: "noopener", title: label });
+    a.setAttribute("aria-label", label);
+    const s = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" }, a);
+    svg("path", { d: ICONS[kind] }, s);
+    a.onclick = (event) => event.stopPropagation();  // un enlace no selecciona la tarjeta
+    return a;
+  }
+  function linkIcons(game) {
+    const box = el("div", "", "clinks");
+    box.append(
+      linkIcon("store", "Ver en Steam", `https://store.steampowered.com/app/${game.appid}/`),
+      linkIcon("app", "Abrir en la app de Steam", `steam://store/${game.appid}`),
+    );
+    const s = game.shops;
+    if (s?.gg_url?.startsWith("https://gg.deals/")) box.append(linkIcon("deals", "Mínimos en GG.deals", s.gg_url));
+    if (s?.cheaper_than_steam) box.append(linkIcon("cart", `Más barato en ${s.best_other.store}: US$${s.best_other.price.toFixed(2)}`, `https://www.cheapshark.com/redirect?dealID=${s.best_other.deal_id}`));
+    return box;
+  }
+
+  const coverUrl = (game) => game.details?.image?.startsWith("https://") ? game.details.image
+    : game.verdict === "BIBLIOTECA" ? `https://cdn.cloudflare.steamstatic.com/steam/apps/${game.appid}/header.jpg` : null;
+  function coverImg(game) {
+    const url = coverUrl(game);
+    if (!url) return el("div", "", "cover ph");
+    const cover = el("img", "", "cover");
+    Object.assign(cover, { src: url, alt: "", loading: "lazy" });
+    cover.onerror = () => cover.replaceWith(el("div", "", "cover ph"));  // mantiene la proporción
+    return cover;
+  }
+
+  // Resumen de una línea para la tarjeta; todo lo demás va en el detalle
+  function cardChips(game) {
+    const box = el("div", "", "cmeta"), r = game.reviews, f = game.family;
+    if (r) box.append(el("span", `${r.label ?? "Reseñas"} ${r.percent}%`, r.percent < 70 && r.total >= 50 ? "chip warn" : "chip"));
+    if (game.at_low) box.append(el("span", "En su mínimo", "chip owned"));
+    if (f?.wanted_by.length) box.append(el("span", `Lo quieren: ${f.wanted_by.join(", ")}`, "chip want"));
+    if (f?.owned_by.length) {
+      const owners = f.owned_by.map((who) => `${who} (${fmtH(f.owned_hours?.[who] ?? 0)})`).join(", ");
+      const label = f.coverage === "covered" ? `Cubierto por ${owners}` : `Lo tiene ${owners}`;
+      box.append(el("span", label, f.coverage === "multiplayer" || f.coverage === "no_sharing" ? "chip saga" : "chip owned"));
     }
+    return box;
+  }
+
+  const selected = { games: null, lib: null };
+  function row(game, panel) {
+    const item = el("li", "", "card");
+    if (selected[panel] === game.appid) item.classList.add("sel");
+    const side = el("div", "", "cside");
+    side.append(coverImg(game));
     if (game.details) {
-      for (const genre of game.details.genres) side.append(el("span", genre, "chip"));
-      side.append(categoryIcons(game.details.categories));
+      const genres = el("div", "", "cgenres");
+      for (const genre of game.details.genres.slice(0, 2)) genres.append(el("span", genre, "chip"));
+      side.append(genres, categoryIcons(game.details.categories));
     }
-    if (side.children.length) item.append(side);
+    const body = el("div", "", "cbody"), head = el("div", "", "chead");
     const covered = game.family?.coverage === "covered";
-    info.append(el("span", covered ? "CUBIERTO" : game.verdict, covered ? "tag" : `tag ${game.verdict}`), external(game.title, store));
-    info.append(external("Ver en Steam ↗", store, "ext"), external("Abrir en la app", `steam://store/${game.appid}`, "ext"));
-    if (game.verdict !== "COMPRAR" && game.reason) info.append(el("div", game.reason, "muted"));  // en COMPRAR solo repetía el precio
-    if (game.reviews || game.shops) info.append(market(game));
-    if (game.family) info.append(familyChips(game.family));
-    if (game.details) info.append(extra(game.details));
-    info.append(priceHistory(game));
-    item.append(info, price(game));
+    const title = el("button", game.title, "title");
+    title.type = "button";
+    title.title = game.title;
+    head.append(title, price(game));
+    body.append(head);
+    if (game.verdict !== "COMPRAR" && game.reason) body.append(el("div", game.reason, "muted reason"));  // en COMPRAR solo repetía el precio
+    body.append(cardChips(game), linkIcons(game));
+    item.append(side, body);
+    item.setAttribute("aria-label", `${covered ? "CUBIERTO" : game.verdict}: ${game.title}`);
+    item.onclick = () => pick(game, panel, item);
     return item;
+  }
+
+  function pick(game, panel, item) {
+    selected[panel] = game.appid;
+    for (const other of item.parentElement.querySelectorAll(".card.sel")) other.classList.remove("sel");
+    item.classList.add("sel");
+    renderDetail(game, panel);
+  }
+
+  function closeDetail(panel) {
+    selected[panel] = null;
+    for (const other of document.querySelectorAll(`#${panel === "games" ? "games" : "lib-list"} .card.sel`)) other.classList.remove("sel");
+    const box = $(`detail-${panel}`);
+    box.classList.remove("open");
+    box.replaceChildren();
+  }
+
+  function renderDetail(game, panel) {
+    const box = $(`detail-${panel}`), d = game.details;
+    const store = `https://store.steampowered.com/app/${game.appid}/`;
+    const external = (text, href) => Object.assign(el("a", text, "ext"), { href, target: "_blank", rel: "noopener" });
+    const close = el("button", "×", "close");
+    close.setAttribute("aria-label", "Cerrar el detalle");
+    close.onclick = () => closeDetail(panel);
+    const nodes = [close];
+    if (coverUrl(game)) {
+      const link = external("", store);
+      link.setAttribute("aria-label", `${game.title} en Steam`);
+      link.append(coverImg(game));
+      nodes.push(link);
+    }
+    const covered = game.family?.coverage === "covered";
+    const line = el("div", "", "dline");
+    line.append(el("span", covered ? "CUBIERTO" : game.verdict, covered ? "tag" : `tag ${game.verdict}`), price(game));
+    nodes.push(el("h3", game.title, "dtitle"), line);
+    if (game.reason) nodes.push(el("p", game.reason, "muted"));
+    if (d) {
+      const facts = [
+        d.developers.join(", "),
+        d.coming_soon ? `Sin lanzar (${d.release_date})` : d.release_date,
+        d.metacritic ? `Metacritic ${d.metacritic}` : "",
+        d.is_free ? "Gratis" : "",
+      ].filter(Boolean);
+      if (facts.length) nodes.push(el("p", facts.join(" · "), "muted"));
+    }
+    if (game.reviews || game.shops) nodes.push(market(game));
+    if (game.family) nodes.push(familyChips(game.family));
+    if (d) {
+      const genres = el("div");
+      for (const genre of d.genres) genres.append(el("span", genre, "chip"));
+      nodes.push(genres, categoryIcons(d.categories));
+      if (d.description) nodes.push(el("h4", "Descripción"), el("p", d.description));
+    }
+    const links = el("div", "", "dlinks");
+    links.append(external("Ver en Steam ↗", store), external("Abrir en la app", `steam://store/${game.appid}`));
+    nodes.push(links);
+    const points = data.history?.prices[game.appid];
+    let draw = null;
+    if (points?.length) {
+      const made = chartCard({
+        title: "Precio en Steam",
+        note: "Las bandas son ofertas estacionales.",
+        dates: points.map((p) => p[0]),
+        series: [{ name: "Precio", color: "var(--s1)", values: points.map((p) => p[1]), extra: points.map((p) => (p[2] ? `−${p[2]}%` : "")) }],
+        fmt: (v) => usd(v), step: true, bands: data.history.events,
+      });
+      nodes.push(made.card);
+      draw = made.draw;
+    }
+    box.classList.add("open");
+    box.replaceChildren(...nodes);
+    draw?.();
+    box.scrollTop = 0;
   }
 
   function renderList() {
@@ -484,7 +652,7 @@
       (!hideOwned || g.family?.coverage !== "covered"));
     if ($("sort").value === "interest")
       games = [...games].sort((a, b) => (b.family?.score ?? 0) - (a.family?.score ?? 0));  // estable: desempata el veredicto
-    $("games").replaceChildren(...(games.length ? games.map(row) : [el("li", "No hay juegos para mostrar.")]));
+    $("games").replaceChildren(...(games.length ? games.map((g) => row(g, "games")) : [el("li", "No hay juegos para mostrar.")]));
   }
 
   function renderSagas() {
@@ -666,26 +834,6 @@
   });
 
   // ---------- historial de precios de un juego
-  function priceHistory(game) {
-    const points = data.history?.prices[game.appid];
-    const box = el("details");
-    if (!points?.length) return box;
-    box.append(el("summary", "Historial de precios"));
-    box.addEventListener("toggle", () => {
-      if (!box.open || box.querySelector(".chart")) return;
-      const { card, draw } = chartCard({
-        title: "Precio en Steam",
-        note: "Las bandas son ofertas estacionales.",
-        dates: points.map((p) => p[0]),
-        series: [{ name: "Precio", color: "var(--s1)", values: points.map((p) => p[1]), extra: points.map((p) => (p[2] ? `−${p[2]}%` : "")) }],
-        fmt: (v) => usd(v), step: true, bands: data.history.events,
-      });
-      box.append(card);
-      draw();
-    });
-    return box;
-  }
-
   // ---------- vista Historial
   function section(title, nodes) {
     const box = el("div");
@@ -1028,7 +1176,7 @@
     const withInfo = games.filter((g) => g.details).length;
     $("lib-count").textContent = `${games.length} juegos${member ? ` de ${member}` : ""} · ${fmtH(games.reduce((a, g) => a + hoursOf(g), 0))}`
       + (withInfo < games.length ? ` · ${games.length - withInfo} sin ficha todavía (se completan con cada sync)` : "");
-    list.replaceChildren(...games.slice(0, libShown).map(row));
+    list.replaceChildren(...games.slice(0, libShown).map((g) => row(g, "lib")));
     $("lib-more").hidden = games.length <= libShown;
     $("lib-more").textContent = `Mostrar más (${games.length - libShown})`;
   }
@@ -1302,6 +1450,9 @@
       if (location.hash === "#deseos") showView("wants");
       if (location.hash === "#biblioteca") showView("library");
       if (location.hash === "#logros") showView("badges");
+      const deep = location.hash.match(/^#juego-(\d+)$/);  // enlace directo al detalle de un juego
+      const wanted = deep && data.games.find((g) => g.appid === Number(deep[1]));
+      if (wanted) { selected.games = wanted.appid; renderList(); renderDetail(wanted, "games"); }
       if (location.hash === "#ajustes") showView("settings");
     })
     .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
