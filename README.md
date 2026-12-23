@@ -95,6 +95,23 @@ Muestra gasto neto (compras − reembolsos) por moneda y por mes, lo más gastad
 
 Lo gastado en USD también se muestra **en pesos al dólar de cada día de compra** (por defecto el MEP, con `--dolar tarjeta|oficial|contadoconliqui|...`, o `--dolar none` para omitirlo). Usa la serie histórica de [ArgentinaDatos](https://argentinadatos.com/), la copia queda en `data/fx_history_*.json` y los fines de semana y feriados toman la última cotización. Es una estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.
 
+**En la web:** en *Ajustes → Historial de compras* pegá la ruta del HTML y aparece la pestaña **Compras** (neto en USD, en ARS y en pesos del momento, por mes, lo más gastado, costo por hora y reembolsos). El archivo se lee en tu PC al armar el resumen y no se copia; a `data.json` solo llegan totales, sin medio de pago. Ojo: con `web --lan` esos totales los puede ver cualquiera de tu red, igual que el resto de la página.
+
+### Lo invertido: compras, biblioteca y aporte a la familia
+
+```bash
+uv run deal-radar invested ruta\historial.html [--member Fer] [--dolar bolsa]
+```
+
+Genera `reports/inversion.html` (autocontenida, se abre con doble clic; git ignora `reports/`) con:
+
+- **Todas las compras que cuentan para las métricas** (compras, regalos enviados, compras en juegos y reembolsos; los fondeos y canjes de crédito de la cartera no son gasto), con buscador y filtro por tipo, **por mes y acumulado**, en US$ y en pesos.
+- **Pesos y dólares:** lo cobrado en US$ se pasa a pesos al dólar de cada día (`--dolar`: bolsa/MEP por defecto, tarjeta, oficial, blue...); lo cobrado en pesos se pasa a dólares con la misma cotización. Es una estimación: con tarjeta el banco convierte con su propia cotización.
+- **Valor de la biblioteca** de cada integrante a precio de lista de hoy (tienda de Steam de tu país, de la última foto de `sync`; los juegos sin precio no suman) y cuántas veces lo invertido.
+- **Aporte a la familia:** regalos enviados y el valor de lo que otros pueden jugar por tu Préstamo familiar (juegos con esa función que ningún otro integrante tiene), más lo repetido entre bibliotecas.
+
+La página no se sirve desde la web (que puede abrirse a la red): contiene datos de pago, no la compartas. El medio de pago no se incluye.
+
 ## Grupo familiar
 
 Para cruzar lo que desea cada integrante con lo que el grupo ya tiene:

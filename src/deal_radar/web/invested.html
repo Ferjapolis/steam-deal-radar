@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lo que invertiste en Steam</title>
+<style>
+  :root { color-scheme: light dark; --bg:#f6f5f2; --card:#fff; --text:#1d1d1f; --muted:#6b6b72; --line:#e2e0da; --acc:#2a6df4; --acc2:#0f9d73; --neg:#c2410c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14151a; --card:#1d1f26; --text:#ececf1; --muted:#9a9aa6; --line:#2e313b; --acc:#6c9bff; --acc2:#34d3a1; --neg:#fb923c; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, "Segoe UI", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { margin: 0; font-size: 1.5rem; } h2 { font-size: 1.05rem; margin: 28px 0 8px; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; justify-content: space-between; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .seg button { font: inherit; color: inherit; background: var(--card); border: 0; padding: 6px 16px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--acc); color: #fff; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 16px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+  .kpi b { display: block; font-size: 1.55rem; font-variant-numeric: tabular-nums; margin: 2px 0; }
+  .kpi .alt { font-variant-numeric: tabular-nums; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; overflow-x: auto; }
+  svg { display: block; width: 100%; height: auto; }
+  .bar { fill: var(--acc); } .bar.neg { fill: var(--neg); } .line { fill: none; stroke: var(--acc2); stroke-width: 2; }
+  .axis { fill: var(--muted); font-size: 11px; } .grid { stroke: var(--line); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: .78rem; color: var(--muted); font-weight: 600; } td.n, th.n { text-align: right; white-space: nowrap; }
+  .filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+  input, select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; }
+  .tag { font-size: .72rem; border: 1px solid var(--line); border-radius: 99px; padding: 0 8px; color: var(--muted); }
+  .tag.refund { color: var(--neg); border-color: var(--neg); } .tag.gift { color: var(--acc2); border-color: var(--acc2); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>Lo que invertiste en Steam</h1><div class="muted" id="sub"></div></div>
+    <div class="seg" role="group" aria-label="Moneda"><button id="b-usd" aria-pressed="true">US$</button><button id="b-ars" aria-pressed="false">Pesos</button></div>
+  </header>
+  <div class="kpis" id="kpis"></div>
+
+  <h2>Por mes</h2>
+  <div class="card"><div id="chart-month"></div></div>
+  <h2>Acumulado</h2>
+  <div class="card"><div id="chart-cum"></div></div>
+
+  <h2>Familia</h2>
+  <p class="muted" id="family-note"></p>
+  <div class="card"><table id="members"></table></div>
+
+  <h2>Todas las compras</h2>
+  <div class="filters">
+    <input id="q" type="search" placeholder="Buscar juego…" aria-label="Buscar juego">
+    <select id="kind" aria-label="Tipo"><option value="">Todos los tipos</option><option value="purchase">Compras</option><option value="gift">Regalos enviados</option><option value="ingame">En juegos</option><option value="refund">Reembolsos</option></select>
+  </div>
+  <div class="card"><table id="rows"></table></div>
+  <p class="muted" id="foot"></p>
+</main>
+<script>
+const D = __DATA__;
+let cur = "usd";
+const $ = (id) => document.getElementById(id);
+const el = (tag, text = "", cls = "") => Object.assign(document.createElement(tag), { textContent: text, className: cls });
+const usd = (v) => (v < 0 ? "−" : "") + "US$ " + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const ars = (v) => v == null ? "—" : (v < 0 ? "−" : "") + "$ " + Math.abs(Math.round(v)).toLocaleString("es-AR");
+const money = (u, a, c = cur) => c === "usd" ? usd(u) : ars(a);
+const other = (u, a, c = cur) => c === "usd" ? ars(a) : usd(u);
+
+function kpis() {
+  const t = D.totals, L = D.library, me = L.me;
+  const items = [
+    ["Invertido (neto de reembolsos)", money(t.usd_net, t.ars_net), `${other(t.usd_net, t.ars_net)} · ${money(t.usd_spent, t.ars_spent)} gastados, ${money(t.usd_refunded, t.ars_refunded)} reembolsados`],
+  ];
+  if (me) items.push(["Valor de tu biblioteca", money(me.value_usd, me.value_ars), `${other(me.value_usd, me.value_ars)} a precio de lista de hoy · ${me.priced} de ${me.games} juegos con precio` + (L.ratio ? ` · ${L.ratio}× lo invertido` : "")]);
+  items.push(["Regalos enviados", money(t.usd_gifts, t.ars_gifts), "compras que hiciste para otros"]);
+  if (me) items.push(["Tu Préstamo familiar", money(me.lent_usd, me.lent_ars), `${me.lent_games} juegos que otros pueden jugar y no tienen` + (me.known_sharing < me.games ? ` (con ficha: ${me.known_sharing} de ${me.games})` : "")]);
+  items.push(["Biblioteca de la familia", money(L.family_usd, L.family_ars), `${L.family_games} juegos distintos entre todos`]);
+  $("kpis").replaceChildren(...items.map(([label, big, small]) => {
+    const box = el("div", "", "kpi");
+    box.append(el("div", label, "muted"), el("b", big), el("div", small, "muted alt"));
+    return box;
+  }));
+}
+
+function svg(w, h, kids) {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  s.setAttribute("viewBox", `0 0 ${w} ${h}`);
+  kids.forEach((k) => s.append(k));
+  return s;
+}
+const node = (name, attrs, text) => {
+  const n = document.createElementNS("http://www.w3.org/2000/svg", name);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (text) n.textContent = text;
+  return n;
+};
+
+function axes(w, h, pad, lo, hi, fmt) {
+  const kids = [];
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + ((hi - lo) * i) / 4, y = h - pad.b - ((h - pad.b - pad.t) * i) / 4;
+    kids.push(node("line", { x1: pad.l, x2: w - pad.r, y1: y, y2: y, class: "grid" }), node("text", { x: pad.l - 6, y: y + 4, "text-anchor": "end", class: "axis" }, fmt(v)));
+  }
+  return kids;
+}
+const short = (v) => cur === "usd" ? "$" + Math.round(v).toLocaleString("en-US") : "$" + (Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(1) + "M" : Math.round(v / 1e3) + "k");
+
+function months() {
+  const data = D.monthly.map((m) => ({ month: m.month, v: cur === "usd" ? m.usd : m.ars }));
+  if (!data.length) return $("chart-month").replaceChildren(el("p", "Sin compras con cotización.", "muted"));
+  const w = 980, h = 260, pad = { l: 64, r: 8, t: 10, b: 28 };
+  const hi = Math.max(...data.map((d) => d.v), 1), lo = Math.min(...data.map((d) => d.v), 0);
+  const y = (v) => h - pad.b - ((v - lo) / (hi - lo)) * (h - pad.b - pad.t);
+  const bw = (w - pad.l - pad.r) / data.length;
+  const kids = axes(w, h, pad, lo, hi, short);
+  data.forEach((d, i) => {
+    const r = node("rect", { x: pad.l + i * bw + bw * 0.12, width: bw * 0.76, y: Math.min(y(d.v), y(0)), height: Math.abs(y(d.v) - y(0)), class: d.v < 0 ? "bar neg" : "bar" });
+    r.append(node("title", {}, `${d.month}: ${cur === "usd" ? usd(d.v) : ars(d.v)}`));
+    kids.push(r);
+    if (data.length <= 36 || i % Math.ceil(data.length / 24) === 0) kids.push(node("text", { x: pad.l + i * bw + bw / 2, y: h - 8, "text-anchor": "middle", class: "axis" }, d.month.slice(2)));
+  });
+  $("chart-month").replaceChildren(svg(w, h, kids));
+}
+
+function cumulative() {
+  let acc = 0;
+  const data = D.monthly.map((m) => ({ month: m.month, v: (acc += cur === "usd" ? m.usd : m.ars) }));
+  if (!data.length) return $("chart-cum").replaceChildren();
+  const w = 980, h = 220, pad = { l: 64, r: 70, t: 10, b: 28 };
+  const hi = Math.max(...data.map((d) => d.v), 1);
+  const x = (i) => pad.l + (data.length === 1 ? 0 : (i / (data.length - 1)) * (w - pad.l - pad.r));
+  const y = (v) => h - pad.b - (v / hi) * (h - pad.b - pad.t);
+  const kids = axes(w, h, pad, 0, hi, short);
+  kids.push(node("polyline", { points: data.map((d, i) => `${x(i)},${y(d.v)}`).join(" "), class: "line" }));
+  const last = data[data.length - 1];
+  kids.push(node("text", { x: x(data.length - 1) + 6, y: y(last.v) + 4, class: "axis" }, short(last.v)));
+  [0, data.length - 1].forEach((i) => kids.push(node("text", { x: x(i), y: h - 8, "text-anchor": i ? "end" : "start", class: "axis" }, data[i].month)));
+  $("chart-cum").replaceChildren(svg(w, h, kids));
+}
+
+function members() {
+  const L = D.library, t = $("members");
+  const head = el("tr");
+  ["Integrante", "Juegos", "Valor de biblioteca", "Préstamo familiar (lo que otros no tienen)", "Repetido con otros"].forEach((h, i) => head.append(el("th", h, i ? "n" : "")));
+  const rows = L.members.map((m) => {
+    const tr = el("tr");
+    tr.append(el("td", m.name + (m.name === D.me ? " (vos)" : "")), el("td", `${m.priced}/${m.games}`, "n"),
+      el("td", money(m.value_usd, m.value_ars), "n"), el("td", `${money(m.lent_usd, m.lent_ars)} · ${m.lent_games} juegos`, "n"),
+      el("td", usd(m.duplicated_usd) === "US$ 0.00" ? "—" : money(m.duplicated_usd, D.fx.rate_now ? m.duplicated_usd * D.fx.rate_now : null), "n"));
+    return tr;
+  });
+  t.replaceChildren(head, ...rows);
+  $("family-note").textContent = "Valor = precio de lista de hoy en la tienda de Steam de tu país (no lo que pagaste). “Préstamo familiar” cuenta los juegos con esa función que ningún otro integrante tiene; depende de que su ficha esté sincronizada.";
+}
+
+const KIND = { purchase: "Compra", gift: "Regalo", ingame: "En juego", refund: "Reembolso" };
+function rows() {
+  const q = $("q").value.trim().toLowerCase(), kind = $("kind").value;
+  const list = D.rows.filter((r) => (!kind || r.kind === kind) && (!q || r.items.join(" ").toLowerCase().includes(q)));
+  const head = el("tr");
+  ["Fecha", "Tipo", "Juego(s)", "US$", "Pesos del momento"].forEach((h, i) => head.append(el("th", h, i > 2 ? "n" : "")));
+  const body = list.map((r) => {
+    const tr = el("tr"), kindCell = el("td");
+    kindCell.append(el("span", KIND[r.kind], `tag ${r.kind}`));
+    tr.append(el("td", r.date.split("-").reverse().join("/")), kindCell, el("td", r.items.join(", ")), el("td", usd(r.usd), "n"), el("td", ars(r.ars), "n"));
+    return tr;
+  });
+  const sum = list.reduce((a, r) => [a[0] + r.usd, a[1] + r.ars], [0, 0]);
+  const foot = el("tr");
+  foot.append(el("td", `${list.length} movimiento(s)`), el("td"), el("td"), el("td", usd(sum[0]), "n"), el("td", ars(sum[1]), "n"));
+  foot.style.fontWeight = "600";
+  $("rows").replaceChildren(head, ...body, foot);
+}
+
+function draw() {
+  $("b-usd").setAttribute("aria-pressed", cur === "usd");
+  $("b-ars").setAttribute("aria-pressed", cur === "ars");
+  kpis(); months(); cumulative();
+}
+$("b-usd").onclick = () => { cur = "usd"; draw(); };
+$("b-ars").onclick = () => { cur = "ars"; draw(); };
+$("q").oninput = rows; $("kind").onchange = rows;
+
+$("sub").textContent = `Generado el ${D.generated_on} · dólar ${D.fx.label}` + (D.fx.rate_now ? ` hoy $${Math.round(D.fx.rate_now).toLocaleString("es-AR")}` : "");
+$("foot").textContent = "Pesos del momento: lo cobrado en US$ al dólar de cada día; lo cobrado en pesos, tal cual. Estimación: con tarjeta, el banco convierte con su propia cotización." +
+  (D.skipped ? ` ${D.skipped} movimiento(s) sin cotización para su fecha no se cuentan.` : "") + " Los fondeos y canjes de crédito de la cartera no son gasto.";
+members(); rows(); draw();
+</script>
+</body>
+</html>

@@ -21,6 +21,7 @@ from .purchases import hours_per_money, parse_history, summarize
 from .achievements import build_achievements
 from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
 from .purchases_fx import to_pesos
+from .invested import build_investment, render_page
 from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .ggdeals import BATCH as GGDEALS_BATCH, GGDealsError, fetch_batch as fetch_ggdeals_batch
@@ -686,6 +687,61 @@ def _print_pesos(transactions: list, kind: str, settings: Settings) -> None:
     console.print("[dim]Estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.[/]")
 
 
+def cmd_invested(settings: Settings, args: argparse.Namespace) -> int:
+    """Página con lo invertido (compras, biblioteca y aporte familiar) en dólares y pesos.
+    Queda en un archivo local de `reports/` (git lo ignora): no pasa por la web, que puede abrirse a la red."""
+    import webbrowser
+
+    path = Path(args.file)
+    if not path.is_file():
+        console.print(f"[red]No encuentro {path}.[/] Guardá la página del historial de compras de Steam como HTML.")
+        return 1
+    transactions = parse_history(path.read_text(encoding="utf-8", errors="replace"))
+    if not transactions:
+        console.print("[red]No reconocí ninguna transacción en ese archivo.[/] Probá primero con: deal-radar purchases <archivo>")
+        return 1
+    kind = args.dolar
+    series = load_history(kind, settings.db_path.parent, utcnow(), make_client)
+    if not series:
+        console.print("[red]No pude bajar la cotización histórica del dólar (ArgentinaDatos) y no hay copia local.[/]")
+        return 1
+    rates, _ = get_rates(settings.db_path.parent / "fx.json", utcnow(), make_client)
+    rate_now = (rates.get(kind) or {}).get("sell")
+
+    libraries, members, prices, details = {}, {}, {}, {}
+    if settings.db_path.exists():
+        store = Store(settings.db_path)
+        try:
+            libraries, members, details = store.member_libraries(), store.members(), store.details()
+            for appid in {a for lib in libraries.values() for a in lib}:
+                points = store.history(snapshot_key(appid))
+                if points and points[-1].regular:
+                    prices[appid] = points[-1].regular
+        finally:
+            store.close()
+    else:
+        console.print("[yellow]Sin base de datos: la página mostrará solo las compras (corré sync para ver bibliotecas y familia).[/]")
+    me = args.member or settings.members()[0].name
+    data = build_investment(
+        transactions=transactions, series=series, rate_now=rate_now, libraries=libraries, members=members,
+        prices=prices, details=details, me=me, fx_label=FX_LABELS[kind], today=date.today(),
+    )
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(render_page(data), encoding="utf-8")
+    t = data["totals"]
+    console.print(f"Invertido neto: [bold]US${t['usd_net']:,.2f}[/] ≈ [bold]${t['ars_net']:,.0f}[/] pesos del momento ({data['fx']['label']}).")
+    lib = data["library"]["me"]
+    if lib:
+        console.print(f"Biblioteca de {lib['name']}: [bold]US${lib['value_usd']:,.2f}[/] a precio de lista ({lib['priced']} de {lib['games']} juegos con precio).")
+    if data["skipped"]:
+        console.print(f"[yellow]{data['skipped']} movimiento(s) sin cotización para su fecha no se cuentan.[/]")
+    console.print(f"Página: [bold]{out}[/] (datos de pago: no la compartas ni la subas)")
+    if not args.no_open:
+        webbrowser.open(out.resolve().as_uri())
+    return 0
+
+
 def cmd_calendar(settings: Settings, args: argparse.Namespace) -> int:
     events = upcoming(load_calendar(settings.calendar_path), date.today(), kind="seasonal")
     render_calendar(events, console=console)
@@ -736,6 +792,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_buy.add_argument("--member", help="integrante cuya biblioteca se cruza para el costo por hora (default: el primero)")
     p_buy.add_argument("--csv", help="guardar las transacciones leídas en un CSV (cuidado: son datos de pago)")
     p_buy.set_defaults(func=cmd_purchases)
+
+    p_inv = sub.add_parser("invested", help="página con lo invertido: compras, biblioteca y aporte a la familia (US$ y pesos)")
+    p_inv.add_argument("file", help="historial de compras de Steam guardado como HTML")
+    p_inv.add_argument("--member", help="integrante cuya biblioteca es la tuya (default: el primero)")
+    p_inv.add_argument("--dolar", choices=FX_KINDS, default="bolsa", help="cotización para pasar a pesos (default bolsa = MEP)")
+    p_inv.add_argument("--out", default="reports/inversion.html", help="archivo de salida (default reports/inversion.html)")
+    p_inv.add_argument("--no-open", action="store_true", help="no abrir en el navegador")
+    p_inv.set_defaults(func=cmd_invested)
 
     p_cal = sub.add_parser("calendar", help="próximas ofertas estacionales")
     p_cal.set_defaults(func=cmd_calendar)
