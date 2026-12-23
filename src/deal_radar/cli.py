@@ -19,6 +19,8 @@ from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .purchases import hours_per_money, parse_history, summarize
 from .achievements import build_achievements
+from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
+from .purchases_fx import to_pesos
 from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .ggdeals import BATCH as GGDEALS_BATCH, GGDealsError, fetch_batch as fetch_ggdeals_batch
@@ -515,6 +517,9 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         achievements = _achievements(store, reports, library_prices)
     finally:
         store.close()
+    rates, fetched_at = get_rates(settings.db_path.parent / "fx.json", utcnow(), make_client)
+    fx = fx_payload(rates, getattr(args, "fx_kind", None), fetched_at)
+
     return build_site(
         reports,
         Path("reports") / "web",
@@ -527,6 +532,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         owned_hours=owned_hours,
         library_prices=library_prices,
         achievements=achievements,
+        fx=fx,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",
@@ -538,8 +544,8 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         return 1
     env_path = Path(args.env)
 
-    def rebuild(min_cut: int) -> None:
-        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut}))
+    def rebuild(min_cut: int, fx_kind: str) -> None:
+        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut, "fx_kind": fx_kind}))
 
     app = WebApp(
         env_path=env_path,
@@ -549,7 +555,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         lan=args.lan,
         token=os.environ.get("WEB_ADMIN_TOKEN") or None,
     )
-    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut()}))
+    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut(), "fx_kind": app.fx_kind()}))
     try:
         serve_app(app, args.port, open_browser=not args.no_open)
     except OSError as exc:
@@ -634,6 +640,7 @@ def cmd_purchases(settings: Settings, args: argparse.Namespace) -> int:
             for name, paid, hours, cost in per_hour:
                 table.add_row(name, f"{paid:,.2f}", f"{hours:.1f}", "sin jugar" if cost is None else f"{cost:,.2f}")
             console.print(table)
+    _print_pesos(transactions, args.dolar, settings)
     if summary.refunds:
         console.print(f"\n[bold]{len(summary.refunds)}[/] reembolso(s):")
         for t in summary.refunds[-10:]:
@@ -648,6 +655,35 @@ def cmd_purchases(settings: Settings, args: argparse.Namespace) -> int:
                 w.writerow([t.day or t.raw_date, t.kind, " | ".join(t.items), t.total, t.currency, t.payment or ""])
         console.print(f"[dim]CSV: {args.csv}[/]")
     return 0
+
+
+def _print_pesos(transactions: list, kind: str, settings: Settings) -> None:
+    """Lo gastado en dólares, en pesos al dólar de la fecha de cada compra."""
+    from rich.table import Table
+
+    if kind == "none" or not any(t.currency == "USD" for t in transactions):
+        return
+    series = load_history(kind, settings.db_path.parent, utcnow(), make_client)
+    if not series:
+        console.print("[yellow]\nNo pude bajar la cotización histórica del dólar (ArgentinaDatos); sin red no hay pesos.[/]")
+        return
+    p = to_pesos(transactions, series)
+    if not p.converted:
+        console.print("[yellow]\nNinguna compra en USD cae en un período con cotización.[/]")
+        return
+    console.print(
+        f"\n[bold]En pesos[/] (al dólar {FX_LABELS[kind]} de cada día): gastado ${p.ars_spent:,.0f} − reembolsado "
+        f"${p.ars_refunded:,.0f} = [bold]${p.net:,.0f}[/]"
+    )
+    if p.average_rate:
+        console.print(f"[dim]Dólar promedio pagado: ${p.average_rate:,.0f} por US$ (US${p.usd_spent - p.usd_refunded:,.2f} netos).[/]")
+    if p.skipped:
+        console.print(f"[yellow]{p.skipped} compra(s) anteriores a la serie de cotizaciones no se convirtieron.[/]")
+    months = Table("Mes", "Neto en pesos", title="Por mes (pesos del momento)", title_justify="left")
+    for month, value in sorted(p.by_month.items())[-12:]:
+        months.add_row(month, f"${value:,.0f}")
+    console.print(months)
+    console.print("[dim]Estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.[/]")
 
 
 def cmd_calendar(settings: Settings, args: argparse.Namespace) -> int:
@@ -695,6 +731,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_buy = sub.add_parser("purchases", help="resume el historial de compras de Steam (HTML guardado)")
     p_buy.add_argument("file", help="página de Detalles de la cuenta > Historial de compras, guardada como HTML")
+    p_buy.add_argument("--dolar", choices=[*FX_KINDS, "none"], default="bolsa",
+                       help="cotización para pasar las compras a pesos al dólar de cada día (default bolsa = MEP; none = no convertir)")
     p_buy.add_argument("--member", help="integrante cuya biblioteca se cruza para el costo por hora (default: el primero)")
     p_buy.add_argument("--csv", help="guardar las transacciones leídas en un CSV (cuidado: son datos de pago)")
     p_buy.set_defaults(func=cmd_purchases)

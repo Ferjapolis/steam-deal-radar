@@ -110,7 +110,7 @@ def server(tmp_path, monkeypatch):
     sync_cmd = [sys.executable, "-c", "print('Wishlist de Fer: 3 juegos'); print('listo')"]
 
     def make(lan=False):
-        app = WebApp(env_path=env, out_dir=out, rebuild=built.append, lan=lan, token="secreto", sync_cmd=sync_cmd)
+        app = WebApp(env_path=env, out_dir=out, rebuild=lambda cut, kind: built.append((cut, kind)), lan=lan, token="secreto", sync_cmd=sync_cmd)
         httpd = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(app, out))
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         return app, httpd
@@ -175,7 +175,7 @@ def test_manual_sync_runs_logs_and_rebuilds(server):
         time.sleep(0.1)
     assert st["sync"]["ok"] is True and st["sync"]["trigger"] == "manual"
     assert st["sync"]["log"] == ["Wishlist de Fer: 3 juegos", "listo"]
-    assert built == [50]  # armó de nuevo el resumen al terminar
+    assert built == [(50, "bolsa")]  # armó de nuevo el resumen al terminar
     state = json.loads((Path(app.state_file)).read_text(encoding="utf-8"))
     assert state["last_ok_day"] == datetime.now().date().isoformat() and state["attempts"] == 1
 
@@ -219,10 +219,14 @@ def test_settings_validate_and_rebuild_on_min_cut_change(server):
     assert call(port, "POST", "/api/settings", {"min_cut": 70, "auto_time": "09:30", "auto_enabled": False})[0] == 200
     st = call(port, "GET", "/api/status")[1]
     assert st["settings"]["min_cut"] == 70 and st["auto"] == {"enabled": False, "time": "09:30", "next": None}
-    assert built == [70]
+    assert built == [(70, "bolsa")]
     assert call(port, "POST", "/api/settings", {"min_cut": 0})[0] == 400
     assert call(port, "POST", "/api/settings", {"auto_time": "25:00"})[0] == 400
-    assert call(port, "POST", "/api/settings", {"min_cut": 70})[0] == 200 and built == [70]  # sin cambio, no rearma
+    assert call(port, "POST", "/api/settings", {"min_cut": 70})[0] == 200 and built == [(70, "bolsa")]  # sin cambio, no rearma
+    assert call(port, "POST", "/api/settings", {"fx_kind": "tarjeta"})[0] == 200
+    assert built[-1] == (70, "tarjeta") and call(port, "GET", "/api/status")[1]["settings"]["fx_kind"] == "tarjeta"
+    assert call(port, "POST", "/api/settings", {"fx_kind": "none"})[0] == 200 and built[-1] == (70, "none")
+    assert call(port, "POST", "/api/settings", {"fx_kind": "euro"})[0] == 400
 
 
 def test_lan_mode_needs_the_admin_token_only_for_remote_clients(server, monkeypatch):

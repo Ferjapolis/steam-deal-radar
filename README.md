@@ -93,6 +93,8 @@ Steam no tiene API para compras ni reembolsos, así que el programa lee la pági
 
 Muestra gasto neto (compras − reembolsos) por moneda y por mes, lo más gastado por juego, los reembolsos y, con la biblioteca ya sincronizada, el **costo por hora** de lo que pagaste (los pagados y sin jugar salen primero). Los fondeos de cartera no cuentan como gasto. Entiende español e inglés; si Steam cambia la estructura de la página, avisa que no reconoció nada en vez de inventar números.
 
+Lo gastado en USD también se muestra **en pesos al dólar de cada día de compra** (por defecto el MEP, con `--dolar tarjeta|oficial|contadoconliqui|...`, o `--dolar none` para omitirlo). Usa la serie histórica de [ArgentinaDatos](https://argentinadatos.com/), la copia queda en `data/fx_history_*.json` y los fines de semana y feriados toman la última cotización. Es una estimación: con tarjeta, el banco convierte con su propia cotización al acreditar el consumo.
+
 ## Grupo familiar
 
 Para cruzar lo que desea cada integrante con lo que el grupo ya tiene:
@@ -128,6 +130,7 @@ La pestaña **Ajustes** reemplaza editar archivos a mano:
 - **Sincronización:** botón "Correr sync ahora" con el registro en vivo, y **sync automático una vez al día** (por defecto a las 16:00, configurable). Corre solo mientras la web esté abierta; no repite si ya hubo un sync correcto ese día (incluido el de la tarea programada de arriba) y, si falla, reintenta cada 30 minutos hasta 3 veces. Si necesitás que corra con la web cerrada, usá la tarea programada.
 - **Integrantes:** agregar (pegando el link del perfil, el alias o el SteamID64) y quitar. Edita `family.toml` y deja una copia en `family.toml.bak`. Después corré un sync para traer sus datos.
 - **Ajustes:** descuento objetivo (se guarda en `data/web_settings.json`).
+- **Dólar para pasar a pesos:** Steam cobra en dólares; la web muestra también el equivalente en pesos (tarjetas, detalle y costos de Deseos) con la cotización de [DolarApi.com](https://dolarapi.com/), sin clave, que se renueva cada 6 horas (`data/fx.json`). Por defecto el **dólar MEP** (el de las billeteras), precio de venta; también hay tarjeta, oficial, CCL, blue, mayorista y cripto, o "No convertir". Lo que pagás en pesos depende del medio de pago (por ejemplo, con tarjeta suma percepciones): elegí el que te represente. Es una estimación, no el monto exacto del resumen. El PDF sigue en dólares.
 - **Claves de API:** se guardan en `.env` y la web nunca las vuelve a mostrar, solo si están cargadas.
 
 Con `--lan` las acciones que cambian algo piden, desde otro dispositivo, un código de administrador que se imprime en la consola al arrancar (o el que fijes en `WEB_ADMIN_TOKEN`); desde la misma PC no hace falta. Cualquiera en tu red puede igualmente *ver* el resumen.

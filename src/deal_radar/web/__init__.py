@@ -35,6 +35,7 @@ def build_site(
     owned_hours: dict[int, dict[str, float]] | None = None,
     library_prices: dict | None = None,
     achievements: dict | None = None,
+    fx: dict | None = None,
 ) -> Path:
     counts = Counter(r.verdict for r in reports)
     data = {
@@ -47,6 +48,7 @@ def build_site(
         "history": history,
         "playtime": playtime,
         "achievements": achievements,
+        "fx": fx,
         "library": _library_json(playtime, details, reviews or {}, shops or {}, family, library_prices or {}, reports),
         "games": [
             {

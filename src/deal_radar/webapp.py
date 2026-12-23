@@ -28,13 +28,14 @@ from urllib.parse import unquote, urlparse
 import httpx
 
 from .config import Member, Settings
+from .fx import DEFAULT_KIND, KINDS, NONE
 from .http import make_client
 
 KEY_NAMES = ("STEAM_API_KEY", "ITAD_API_KEY", "GGDEALS_API_KEY")
 LOG_LINES = 400
 MAX_ATTEMPTS_PER_DAY = 3
 RETRY_AFTER = timedelta(minutes=30)
-DEFAULT_SETTINGS = {"auto_enabled": True, "auto_time": "16:00", "min_cut": None}
+DEFAULT_SETTINGS = {"auto_enabled": True, "auto_time": "16:00", "min_cut": None, "fx_kind": DEFAULT_KIND}
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -159,7 +160,7 @@ class WebApp:
         *,
         env_path: Path,
         out_dir: Path,
-        rebuild: Callable[[int], None],
+        rebuild: Callable[[int, str], None],
         default_min_cut: int = 50,
         lan: bool = False,
         token: str | None = None,
@@ -219,6 +220,10 @@ class WebApp:
         value = self.web_settings()["min_cut"]
         return int(value) if value else self.default_min_cut
 
+    def fx_kind(self) -> str:
+        kind = self.web_settings()["fx_kind"]
+        return kind if kind in (*KINDS, NONE) else DEFAULT_KIND
+
     # --- sync
     def start_sync(self, trigger: str) -> bool:
         with self.lock:
@@ -267,7 +272,7 @@ class WebApp:
                 return False
             self.rebuild_pending = False
         try:
-            self._rebuild(self.min_cut())
+            self._rebuild(self.min_cut(), self.fx_kind())
             self.rebuild_error = None
             return True
         except (Exception, SystemExit) as exc:  # SystemExit: así avisan los comandos
@@ -330,7 +335,7 @@ class WebApp:
                 "last_run": None if state.get("last_ok") or job["running"] else _iso(self.last_db_run()),
             },
             "auto": {"enabled": ws["auto_enabled"], "time": ws["auto_time"], "next": nxt.isoformat(timespec="minutes") if nxt else None},
-            "settings": {"min_cut": self.min_cut(), "country": settings.country},
+            "settings": {"min_cut": self.min_cut(), "country": settings.country, "fx_kind": self.fx_kind()},
             "keys": {name: bool(os.environ.get(name)) for name in KEY_NAMES},
             "members": [{"name": m.name, "id_tail": m.steamid[-4:]} for m in self.members()],
             "needs_token": self.lan,
@@ -489,14 +494,18 @@ def make_handler(app: WebApp, directory: Path):
                     if not _TIME.fullmatch(str(body["auto_time"])):
                         raise ValueError("La hora tiene que ser HH:MM.")
                     ws["auto_time"] = str(body["auto_time"])
+                changed = False
                 if "min_cut" in body:
                     cut = int(body["min_cut"])
                     if not 1 <= cut <= 95:
                         raise ValueError("El descuento objetivo va de 1 a 95.")
                     changed = cut != app.min_cut()
                     ws["min_cut"] = cut
-                else:
-                    changed = False
+                if "fx_kind" in body:
+                    if body["fx_kind"] not in (*KINDS, NONE):
+                        raise ValueError("Esa cotización no existe.")
+                    changed = changed or body["fx_kind"] != app.fx_kind()
+                    ws["fx_kind"] = body["fx_kind"]
                 app.save_web_settings(ws)
                 if changed:
                     app.rebuild()

@@ -11,3 +11,5 @@ family.toml
 logs/
 data/web_*.json
 family.toml.bak
+data/fx.json
+data/fx_history_*.json

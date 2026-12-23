@@ -225,20 +225,26 @@
   .cside { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
   .cside .cover { width: 176px; height: 82px; aspect-ratio: auto; object-fit: cover; flex: none; }
   .cover.ph { background: var(--panel) repeating-linear-gradient(135deg, transparent 0 6px, rgba(18,20,31,.06) 6px 12px); }
-  .cgenres { display: flex; gap: 4px; overflow: hidden; max-height: 24px; }
+  .cgenres { display: flex; gap: 4px; overflow: hidden; max-height: 24px; margin-top: 4px; }
   .cgenres .chip { margin: 0; white-space: nowrap; }
-  .cside .icons { margin: 0; font-size: 1rem; line-height: 1.2; white-space: nowrap; overflow: hidden; }
-  .cbody { display: flex; flex-direction: column; min-width: 0; height: calc(var(--h) - 20px); }
-  .chead { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; }
-  .chead .title { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 0; font: 400 1.18rem/1.15 var(--display); text-transform: uppercase; letter-spacing: .01em;
+  .cfoot .icons { margin: 0; font-size: 1rem; line-height: 1.2; white-space: nowrap; overflow: hidden; min-width: 0; }
+  .cfoot .icons span { margin-right: 5px; }
+  .cbody { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto auto 1fr; column-gap: 12px; align-content: start; min-width: 0; height: calc(var(--h) - 20px); }
+  .chead { display: contents; }
+  .chead .title { grid-column: 1; grid-row: 1; align-self: start; }
+  .chead .price { grid-column: 2; grid-row: 1 / 5; align-self: start; }
+  .cbody > .reason, .cbody > .cmeta, .cbody > .cgenres { grid-column: 1; }
+  .cbody > .cfoot { grid-column: 1 / -1; grid-row: 5; align-self: end; display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; min-width: 0; }
+  .chead .title { min-width: 0; text-align: left; border: 0; background: none; padding: 0; font: 400 1.18rem/1.15 var(--display); text-transform: uppercase; letter-spacing: .01em;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
   .chead .title:hover { color: var(--pink); }
   .chead .price { flex: none; margin: 0; }
+  .ars { font: 500 .74rem var(--mono); color: var(--muted); white-space: nowrap; }
   .chead .price strong { font-size: 1.3rem; }
   .cbody .reason { font-size: .78rem; margin: 2px 0 0; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
-  .cmeta { display: flex; flex-wrap: wrap; gap: 2px 4px; max-height: 50px; overflow: hidden; margin-top: 4px; }
+  .cmeta { display: flex; flex-wrap: wrap; gap: 2px 4px; max-height: 48px; overflow: hidden; margin-top: 6px; }
   .cmeta .chip { margin: 0; white-space: nowrap; }
-  .clinks { margin-top: auto; display: flex; justify-content: flex-end; gap: 6px; }
+  .clinks { display: flex; justify-content: flex-end; gap: 6px; flex: none; }
   .clinks a { display: inline-flex; width: 28px; height: 28px; align-items: center; justify-content: center; border: 2px solid var(--ink); color: var(--ink); background: var(--card); text-decoration: none; }
   .clinks a:hover { background: var(--pink); }
   .clinks svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -375,7 +381,7 @@
 </main>
 <footer>
   <b>Steam Deal Radar</b>
-  <span>Datos: tienda de Steam · CheapShark · <a href="https://gg.deals/" target="_blank" rel="noopener">GG.deals</a> (mínimos históricos en tiendas oficiales)</span>
+  <span>Datos: tienda de Steam · CheapShark · <a href="https://gg.deals/" target="_blank" rel="noopener">GG.deals</a> (mínimos históricos en tiendas oficiales) · cotización: <a href="https://dolarapi.com/" target="_blank" rel="noopener">DolarApi</a></span>
 </footer>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -388,6 +394,7 @@
     const money = (v) => `${game.currency === "USD" ? "US$" : game.currency + " "}${v.toFixed(2)}`;
     if (game.current_cut) box.append(el("s", money(game.regular)));
     box.append(el("strong", money(game.current_price)));
+    if (game.currency === "USD" && data.fx?.rate) box.append(el("div", `≈ ${ars(game.current_price)} ARS`, "ars"));
     if (game.current_cut) box.append(el("div", `−${game.current_cut}%`, "COMPRAR"));
     return box;
   }
@@ -546,11 +553,6 @@
     if (selected[panel] === game.appid) item.classList.add("sel");
     const side = el("div", "", "cside");
     side.append(coverImg(game));
-    if (game.details) {
-      const genres = el("div", "", "cgenres");
-      for (const genre of game.details.genres.slice(0, 2)) genres.append(el("span", genre, "chip"));
-      side.append(genres, categoryIcons(game.details.categories));
-    }
     const body = el("div", "", "cbody"), head = el("div", "", "chead");
     const covered = game.family?.coverage === "covered";
     const title = el("button", game.title, "title");
@@ -559,7 +561,16 @@
     head.append(title, price(game));
     body.append(head);
     if (game.verdict !== "COMPRAR" && game.reason) body.append(el("div", game.reason, "muted reason"));  // en COMPRAR solo repetía el precio
-    body.append(cardChips(game), linkIcons(game));
+    body.append(cardChips(game));
+    if (game.details?.genres.length) {
+      const genres = el("div", "", "cgenres");
+      for (const genre of game.details.genres.slice(0, 3)) genres.append(el("span", genre, "chip"));
+      body.append(genres);
+    }
+    const foot = el("div", "", "cfoot");
+    if (game.details) foot.append(categoryIcons(game.details.categories));
+    foot.append(linkIcons(game));
+    body.append(foot);
     item.append(side, body);
     item.setAttribute("aria-label", `${covered ? "CUBIERTO" : game.verdict}: ${game.title}`);
     item.onclick = () => pick(game, panel, item);
@@ -599,6 +610,8 @@
     const line = el("div", "", "dline");
     line.append(el("span", covered ? "CUBIERTO" : game.verdict, covered ? "tag" : `tag ${game.verdict}`), price(game));
     nodes.push(el("h3", game.title, "dtitle"), line);
+    if (game.currency === "USD" && data.fx?.rate && game.current_price != null)
+      nodes.push(el("p", `En pesos: ≈ ${ars(game.current_price)} al ${fxNote()}.`, "muted"));
     if (game.reason) nodes.push(el("p", game.reason, "muted"));
     if (d) {
       const facts = [
@@ -706,6 +719,15 @@
     return spanDays > 300 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}`;
   };
   const usd = (v) => `US$${v.toFixed(2)}`;
+  // Pesos argentinos al dólar elegido en Ajustes (MEP por defecto); "" si no hay cotización
+  const ars = (v) => `$${Math.round(v * data.fx.rate).toLocaleString("es-AR")}`;
+  const pesos = (v) => (data.fx?.rate ? ` · ≈ ${ars(v)} ARS` : "");
+  const fxNote = () => {
+    const f = data.fx;
+    if (!f?.rate) return "";
+    const when = f.updated ? new Date(f.updated).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    return `${f.label} $${Math.round(f.rate).toLocaleString("es-AR")}${when ? ` (${when})` : ""}`;
+  };
   const tip = el("div", "", "tip");
   tip.hidden = true;
   document.body.append(tip);
@@ -1086,8 +1108,8 @@
     const tile = (value, label) => { const t = el("div", "", "tile"); t.append(el("b", value), label); return t; };
     tiles.append(tile(wanted.length, "Juegos deseados"), tile(wishes.length, "Deseos en total"));
     if (!member) tiles.append(tile(shared, "Deseados por 2 o más"));
-    tiles.append(tile(usd0(sum("current_price")), `Costo hoy sin los cubiertos (normal ${usd0(sum("regular"))})`));
-    if (covered.length) tiles.append(tile(usd0(saved), `Ahorro: ${covered.length} juegos ya cubiertos por Préstamo familiar`));
+    tiles.append(tile(usd0(sum("current_price")), `Costo hoy sin los cubiertos (normal ${usd0(sum("regular"))})${pesos(sum("current_price"))}`));
+    if (covered.length) tiles.append(tile(usd0(saved), `Ahorro: ${covered.length} juegos ya cubiertos por Préstamo familiar${pesos(saved)}`));
 
     const legend = el("div", "", "legend");
     for (const who of members) {
@@ -1333,7 +1355,18 @@
     }, "Guardado: el resumen se armó de nuevo. Recargá la página para verlo.");
     const cutRow = el("div", "", "form");
     cutRow.append(field("Descuento objetivo (%)", cut), saveCut);
-    cards.push(card("Ajustes", cutRow, cutMsg,
+    const fxSelect = el("select");
+    fxSelect.append(new Option("No convertir (solo dólares)", "none"));
+    for (const [kind, info] of Object.entries(data.fx?.rates ?? {})) fxSelect.append(new Option(`${info.label} · $${Math.round(info.sell).toLocaleString("es-AR")}`, kind));
+    fxSelect.value = st.settings.fx_kind;
+    const fxMsg = el("p", "", "msg"), saveFx = el("button", "Guardar", "primary");
+    saveFx.onclick = () => guard(fxMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ fx_kind: fxSelect.value }) }), "Guardado: el resumen se armó de nuevo. Recargá la página para verlo.");
+    const fxRow = el("div", "", "form");
+    fxRow.append(field("Dólar para pasar a pesos", fxSelect), saveFx);
+    const fxHelp = data.fx
+      ? "Steam cobra en dólares; lo que pagás en pesos depende del medio de pago (billetera con dólar MEP, o tarjeta con el recargo de percepciones). Elegí el que te represente. Cotización de DolarApi.com, se renueva cada 6 horas."
+      : "Todavía no hay cotización guardada (hace falta conexión con DolarApi.com). Volvé a abrir la web o corré un sync.";
+    cards.push(card("Ajustes", cutRow, cutMsg, fxRow, fxMsg, el("p", fxHelp, "muted"),
       el("p", `País de los precios: ${st.settings.country} · fuente de precios: ${st.source === "ITAD" ? "IsThereAnyDeal" : "tienda de Steam"}.`, "muted")));
 
     // claves (solo escritura)
@@ -1408,7 +1441,7 @@
     .then((response) => { if (!response.ok) throw new Error(response.status); return response.json(); })
     .then((json) => {
       data = json;
-      $("meta").textContent = `Generado el ${data.generated_on} · objetivo −${data.min_cut}% · ${data.source}`;
+      $("meta").textContent = `Generado el ${data.generated_on} · objetivo −${data.min_cut}% · ${data.source}${data.fx?.rate ? ` · ${fxNote()}` : ""}`;
       const crew = data.family?.members ?? data.playtime?.members ?? [];
       if (crew.length) {
         const strip = $("strip");
