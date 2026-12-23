@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from types import SimpleNamespace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -19,7 +18,6 @@ from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .purchases import hours_per_money, parse_history, summarize
 from .achievements import build_achievements
-from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .ggdeals import BATCH as GGDEALS_BATCH, GGDealsError, fetch_batch as fetch_ggdeals_batch
 from .db import Store, snapshot_key
@@ -36,7 +34,7 @@ from .steam import (
     fetch_reviews,
     fetch_wishlist,
 )
-from .web import build_site
+from .web import build_site, serve
 
 console = Console()
 
@@ -536,22 +534,9 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
 def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     if not _has_data(settings):
         return 1
-    env_path = Path(args.env)
-
-    def rebuild(min_cut: int) -> None:
-        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut}))
-
-    app = WebApp(
-        env_path=env_path,
-        out_dir=Path("."),
-        rebuild=rebuild,
-        default_min_cut=args.min_cut,
-        lan=args.lan,
-        token=os.environ.get("WEB_ADMIN_TOKEN") or None,
-    )
-    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut()}))
+    out_dir = _build_web(settings, args)
     try:
-        serve_app(app, args.port, open_browser=not args.no_open)
+        serve(out_dir, args.port, open_browser=not args.no_open, lan=args.lan)
     except OSError as exc:
         console.print(f"[red]No se pudo usar el puerto {args.port}: {exc}. Probá con --port.[/]")
         return 1
