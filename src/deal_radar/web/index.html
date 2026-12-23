@@ -6,16 +6,17 @@
 <title>Steam Deal Radar</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap">
 <style>
   :root {
     color-scheme: light;
-    --bg: #fdf0c8; --card: #fff8e1; --panel: #f4e4b4; --text: #3b2417; --muted: #7a5c43; --line: #e0cc97;
-    --ink: #3b2417; --orange: #ff7a1a; --yellow: #ffd23f; --blue: #1f9be6;
-    --buy: #11713f; --wait: #9a5200; --hard: #b42318; --info: #1561c9;
+    --bg: #e3e6de; --hero: #b9c1b8; --card: #f4f5f0; --panel: #eceee6; --text: #12141f; --muted: #5a606d; --line: #c8ccc1;
+    --ink: #12141f; --navy: #181b2c; --peach: #ffb485; --cyan: #62d9d4; --pink: #ff2e83;
+    --buy: #0f6b44; --wait: #9a5200; --hard: #b42318; --info: #1561c9;
     --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
-    --pixel: "Space Mono", "Courier New", ui-monospace, monospace;
-    --body: "Space Mono", "Courier New", ui-monospace, monospace;
+    --display: "Anton", "Archivo Narrow", "Arial Narrow", Impact, sans-serif;
+    --body: "Space Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "Space Mono", ui-monospace, "Courier New", monospace;
   }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 24px 16px; background: var(--bg); color: var(--text); font: 15px/1.45 system-ui, sans-serif; }
@@ -100,90 +101,116 @@
   .delta { font-variant-numeric: tabular-nums; }
   @media (max-width: 600px) { .side { flex-basis: 100%; } }
 
-  /* ===== tema retro 8-bit: crema, marrón oscuro, sombras duras y tipografía pixel ===== */
-  body {
-    font: 14px/1.5 var(--body);
-    background-color: var(--bg);
-    background-image:
-      radial-gradient(circle, rgba(255,255,255,.55) 2px, transparent 2.5px),
-      radial-gradient(circle, rgba(224,204,151,.45) 2px, transparent 2.5px);
-    background-size: 36px 36px; background-position: 0 0, 18px 18px;
-    padding: 56px clamp(12px, 2.5vw, 40px) 24px;
-  }
-  body::before {  /* cinta de píxeles arriba */
-    content: ""; position: absolute; inset: 0 0 auto 0; height: 32px; z-index: -1;
-    background:
-      repeating-linear-gradient(90deg, #5b3a24 0 16px, transparent 16px 48px, #ffd23f 48px 64px, transparent 64px 112px) 0 0 / 100% 16px no-repeat,
-      repeating-linear-gradient(90deg, transparent 0 16px, #3b2417 16px 32px, transparent 32px 80px, #ffe27a 80px 96px, transparent 96px 112px) 0 16px / 100% 16px no-repeat;
-  }
-  h1, h3, h4, .tile b, .badge .who, button b, .bars .val, th { font-family: var(--pixel); font-weight: 700; letter-spacing: 0; font-variant-numeric: tabular-nums; }
-  .hud {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    background: var(--card); border: 3px solid var(--ink); border-radius: 6px; box-shadow: 4px 4px 0 var(--ink);
-    padding: 8px 16px; margin-bottom: 10px;
-  }
-  h1 { font-size: 1.4rem; text-transform: uppercase; letter-spacing: .04em; }
-  .hearts { color: #e5383b; letter-spacing: .15em; text-shadow: 2px 2px 0 var(--ink); font-size: 1.1rem; }
-  #meta { margin: 8px 2px 0; }
-  .muted, summary { color: var(--muted); }
-  #notice { border-left: 4px solid var(--orange); background: var(--panel); padding: 6px 10px; border-radius: 0 6px 6px 0; }
+  /* ===== tema studio: gris verdoso, negro marino, durazno, cian y rosa; plano y con rótulos técnicos ===== */
+  body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--body); }
+  main, .hero .inner, footer { width: min(1800px, 100%); margin: 0 auto; padding-left: clamp(12px, 2.5vw, 40px); padding-right: clamp(12px, 2.5vw, 40px); }
+  main { padding-bottom: 40px; }
+  h1, h3, h4, .tile b, .badge .who, button b, .bars .val, .price strong { font-family: var(--display); font-weight: 400; letter-spacing: .01em; text-transform: uppercase; font-variant-numeric: tabular-nums; }
+  a { color: inherit; }
 
-  button, input, select {
-    border: 2px solid var(--ink); border-radius: 6px; background: var(--card); color: var(--text);
-    font-family: var(--body);
-  }
-  button { box-shadow: 3px 3px 0 var(--ink); transition: transform .06s, box-shadow .06s; }
-  button:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
-  button:active { transform: translate(3px, 3px); box-shadow: 0 0 0 var(--ink); }
-  button[aria-pressed="true"] { background: var(--orange); color: #fff; border-color: var(--ink); }
-  button[aria-pressed="true"] b { color: #fff; }
-  nav { flex-wrap: wrap; gap: 10px; margin: 16px 0 6px; }
-  nav button { font-family: var(--pixel); font-weight: 700; text-transform: uppercase; letter-spacing: .02em; font-size: .85rem; padding: 7px 14px; }
-  input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible {
-    outline: 3px solid var(--blue); outline-offset: 2px;
-  }
-  input[type="checkbox"] { accent-color: var(--orange); width: 16px; height: 16px; }
+  .hero { position: relative; overflow: hidden; background: var(--hero); border-bottom: 2px solid var(--ink); padding: 22px 0 26px; }
+  .hero .inner { position: relative; z-index: 1; }
+  .circle { position: absolute; top: -60px; right: clamp(-140px, 3vw, 90px); width: min(40vw, 380px); aspect-ratio: 1; border-radius: 50%; background: var(--peach); }
+  .barcode { position: absolute; top: 22px; right: clamp(12px, 2.5vw, 40px); width: 96px; height: 26px; z-index: 1;
+    background: repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 5px, transparent 5px 8px); }
+  .kicker { font: 700 .72rem/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; margin: 0 0 14px; padding-left: 10px; border-left: 3px solid var(--ink); max-width: 46ch; }
+  .hero h1 { font-size: clamp(2.6rem, 6.4vw, 5rem); line-height: .93; margin: 0; max-width: 12ch; }
+  .dot-pink { color: var(--pink); }
+  .lead { font: 400 .95rem/1.5 var(--body); color: var(--text); max-width: 60ch; margin: 18px 0 0; }
+  .note { font: 400 .8rem/1.45 var(--mono); max-width: 70ch; margin: 10px 0 0; padding-left: 10px; border-left: 3px solid var(--pink); background: rgba(255,255,255,.35); }
+  .strip { display: flex; gap: .55em; align-items: center; white-space: nowrap; overflow: hidden; background: var(--cyan); color: var(--ink); border-bottom: 2px solid var(--ink);
+    padding: 9px clamp(12px, 2.5vw, 40px); font: 400 clamp(1rem, 2.6vw, 1.7rem)/1 var(--display); text-transform: uppercase; letter-spacing: .02em; }
+  .strip i { flex: 0 0 38px; height: .9em; background: repeating-linear-gradient(135deg, var(--ink) 0 3px, transparent 3px 7px); }
+
+  .muted { color: var(--muted); }
+  nav { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 18px; padding: 10px 0 0; background: var(--bg); border-bottom: 2px solid var(--ink); }
+  nav button { box-shadow: none; border: 0; border-bottom: 4px solid transparent; border-radius: 0; background: transparent; padding: 8px 14px 6px;
+    font: 700 .78rem var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+  nav button:hover { background: var(--panel); transform: none; box-shadow: none; }
+  nav button[aria-pressed="true"] { background: var(--ink); color: #fff; border-bottom-color: var(--pink); }
+
+  button, input, select { font-family: var(--body); color: var(--text); border: 2px solid var(--ink); border-radius: 0; background: var(--card); box-shadow: none; }
+  button { transition: background .12s, color .12s; }
+  button:hover { background: var(--panel); }
+  button:active { transform: none; }
+  #summary button { background: var(--card); padding: 8px 18px; min-width: 120px; }
+  #summary button[aria-pressed="true"] { background: var(--peach); color: var(--ink); }
+  #summary button b { font-size: 2.1rem; line-height: 1.05; color: inherit; }
+  input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--pink); outline-offset: 2px; }
+  input[type="checkbox"] { accent-color: var(--pink); width: 16px; height: 16px; }
   label.check { color: var(--text); }
 
-  li, .chart, .tile, .badge {
-    background: var(--card); border: 3px solid var(--ink); border-radius: 8px; box-shadow: 4px 4px 0 var(--ink);
-  }
+  li, .chart, .tile, .badge { background: var(--card); border: 2px solid var(--ink); border-radius: 0; box-shadow: none; }
   li { margin-bottom: 14px; padding: 14px 16px; }
-  .tile { background: var(--yellow); }
-  .tile b { font-size: 1.5rem; }
-  .cover { border: 2px solid var(--ink); border-radius: 4px; }
-  .chip { border: 2px solid var(--ink); border-radius: 6px; background: var(--card); padding: 0 8px; font-size: .72rem; }
-  .chip.want { background: #d9edff; border-color: var(--ink); color: var(--ink); }
-  .chip.owned { background: #cdeed7; border-color: var(--ink); color: var(--ink); }
-  .chip.warn { background: #ffd9d4; border-color: var(--ink); color: var(--ink); }
-  .chip.saga { background: #ffe9b8; border-color: var(--ink); color: var(--ink); }
-  .tag { font-family: var(--pixel); text-transform: uppercase; font-size: .78rem; }
-  .COMPRAR, .ESPERAR, .DIFÍCIL { text-shadow: none; }
-  .ext { color: var(--info); }
-  li a:hover { text-decoration-thickness: 3px; }
-  .price strong { font-family: var(--pixel); font-size: 1.15rem; }
-  details > summary { font-family: var(--pixel); font-weight: 700; font-size: .8rem; text-transform: uppercase; }
+  .cover { border: 2px solid var(--ink); border-radius: 0; }
+  .tiles .tile { background: var(--peach); }
+  .tiles .tile:nth-child(3n+2) { background: var(--cyan); }
+  .tiles .tile:nth-child(3n) { background: var(--card); }
+  .tile b { font-size: 2.3rem; line-height: 1.05; }
+  .tile { font: 500 .78rem var(--mono); text-transform: uppercase; letter-spacing: .06em; }
 
-  table.t th { background: var(--panel); border-bottom: 2px solid var(--ink); font-size: .75rem; padding: 4px 10px 4px 6px; }
-  table.t td { border-bottom: 1px dashed var(--line); padding-left: 6px; }
-  .track span, .share { border-radius: 0; box-shadow: inset 0 0 0 2px var(--ink); }
-  .tip { border: 2px solid var(--ink); border-radius: 6px; box-shadow: 3px 3px 0 var(--ink); background: var(--card); }
-  .dot { border: 2px solid var(--ink); border-radius: 2px; width: 12px; height: 12px; }
+  .chart h3 { display: flex; align-items: center; gap: 12px; font-size: 1.5rem; line-height: 1.1; margin: 0 0 4px; }
+  .chart h3::after, h4::after { content: ""; flex: 1; height: 2px; background: var(--ink); }
+  h4 { display: flex; align-items: center; gap: 12px; font: 700 .78rem var(--mono); letter-spacing: .14em; margin: 22px 0 8px; }
+  summary { font: 700 .74rem var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--text); }
+  summary::marker { color: var(--pink); }
+  .tag { font: 700 .74rem var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .price strong { font-size: 1.55rem; line-height: 1.1; }
+  .ext { font: 700 .7rem var(--mono); letter-spacing: .04em; color: var(--ink); text-transform: uppercase; }
+  .ext:hover { color: var(--pink); }
+  li a:hover { text-decoration: underline 3px var(--pink); }
+
+  .chip { border: 1.5px solid var(--ink); border-radius: 0; background: transparent; font: 500 .72rem var(--mono); padding: 1px 8px; }
+  .chip.want { background: #c4efed; color: var(--ink); border-color: var(--ink); }
+  .chip.owned { background: #d3ecdb; color: var(--ink); border-color: var(--ink); }
+  .chip.warn { background: #ffd1e3; color: var(--ink); border-color: var(--ink); }
+  .chip.saga { background: #ffddc6; color: var(--ink); border-color: var(--ink); }
+
+  table.t th { background: var(--ink); color: #fff; font: 700 .68rem var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 6px 10px 6px 8px; border: 0; }
+  table.t td { padding: 5px 10px 5px 8px; border-bottom: 1px solid var(--line); }
+  .scroll { border: 2px solid var(--ink); border-radius: 0; background: var(--card); padding: 0; }
+  .track span, .share { border-radius: 0; box-shadow: none; }
+  .tip { background: var(--ink); color: #fff; border: 0; border-radius: 0; box-shadow: none; }
+  .dot { width: 10px; height: 10px; border-radius: 0; border: 0; }
   .grid { stroke: var(--line); }
-  .band { fill: var(--panel); opacity: .9; }
-  .badge:nth-child(odd) { background: #fff3c4; }
-  .badge .icon { filter: drop-shadow(2px 2px 0 rgba(59,36,23,.35)); }
-  .scroll { border: 2px solid var(--ink); border-radius: 6px; background: var(--card); padding: 4px 8px; }
+  .band { fill: var(--panel); opacity: 1; }
+
+  /* logros: bloques azul marino con números y barra rosa, como la sección de servicios */
+  .badges { counter-reset: logro; gap: 0; border: 2px solid var(--ink); }
+  .badge { counter-increment: logro; position: relative; background: var(--navy); color: #fff; border: 0; border-right: 1px solid #343958; border-bottom: 1px solid #343958; padding: 16px 18px 14px; }
+  .badge::before { content: counter(logro, decimal-leading-zero); font: 700 .8rem var(--mono); color: #fff; opacity: .9; position: absolute; top: 14px; right: 16px; }
+  .badge h3 { display: flex; font-size: 1.15rem; line-height: 1.1; margin: 0; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .badge h3::before { content: ""; width: 34px; height: 5px; background: var(--pink); order: -1; }
+  .badge h3::after { display: none; }
+  .badge .icon { font-size: 1.3rem; margin-right: 6px; filter: none; }
+  .badge .who { font-size: 2rem; line-height: 1.05; color: var(--peach); margin-top: 8px; }
+  .badge .val { color: var(--cyan); font: 700 .85rem var(--mono); }
+  .badge p { color: #b7bccb; }
+  .badge ol { color: #fff; }
+  .badge li { background: none; border: 0; padding: 0; margin: 2px 0; box-shadow: none; }
+
+  footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-top: 8px; padding-top: 18px; padding-bottom: 28px; border-top: 2px solid var(--ink); font: 400 .74rem var(--mono); }
+  footer b { font: 400 1.2rem var(--display); text-transform: uppercase; }
+  footer a { text-decoration: underline 2px var(--pink); }
+
   #games, #lib-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 640px), 1fr)); gap: 0 16px; align-items: start; }
-  @media (max-width: 600px) { .hud { padding: 6px 10px; } h1 { font-size: 1rem; } }
+  @media (max-width: 600px) { .circle { width: 70vw; top: -30px; } .barcode { display: none; } .strip i { display: none; } nav button { padding: 8px 10px 6px; font-size: .7rem; } }
   @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
 </head>
 <body>
+<header class="hero">
+  <span class="circle" aria-hidden="true"></span>
+  <span class="barcode" aria-hidden="true"></span>
+  <div class="inner">
+    <p class="kicker">Radar de ofertas · wishlists y bibliotecas del grupo familiar</p>
+    <h1>Steam Deal<br>Radar<span class="dot-pink">.</span></h1>
+    <p class="lead" id="meta">Cargando…</p>
+    <p class="note" id="notice" hidden></p>
+  </div>
+</header>
+<div class="strip" aria-hidden="true"><span>Ofertas</span> / <span>Historial</span> / <span>Deseos</span> / <span>Biblioteca</span> / <span>Logros</span> / <i></i></div>
 <main>
-  <header class="hud"><h1>Steam Deal Radar</h1><span class="hearts" aria-hidden="true">♥♥♥</span></header>
-  <p class="muted" id="meta">Cargando…</p>
-  <p class="muted" id="notice" hidden></p>
   <nav>
     <button id="nav-games" aria-pressed="true">Juegos</button>
     <button id="nav-history" aria-pressed="false">Historial</button>
@@ -261,6 +288,10 @@
     <div class="cols" id="lists"></div>
   </section>
 </main>
+<footer>
+  <b>Steam Deal Radar</b>
+  <span>Datos: tienda de Steam · CheapShark · <a href="https://gg.deals/" target="_blank" rel="noopener">GG.deals</a> (mínimos históricos en tiendas oficiales)</span>
+</footer>
 <footer class="muted" style="text-align:center;margin:24px 0">Mínimos históricos: <a href="https://gg.deals/" target="_blank" rel="noopener">GG.deals</a> y CheapShark · reseñas y precios: Steam</footer>
 <script>
   const $ = (id) => document.getElementById(id);
