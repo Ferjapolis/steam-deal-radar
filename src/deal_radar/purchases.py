@@ -21,15 +21,21 @@ MONTHS = {
     "jul": 7, "ago": 8, "aug": 8, "sep": 9, "set": 9, "oct": 10, "nov": 11, "dic": 12, "dec": 12,
 }
 
-# (palabras clave del tipo de transacción, categoría); la primera que coincida gana
-KINDS = [
-    (("reembols", "refund"), "refund"),
-    (("regalo", "gift"), "gift"),
+# Encabezado del tipo de transacción (lo que va antes del medio de pago, que Steam escribe en la
+# misma celda: «Compra Visa **10», «Compra Cartera», «Reembolso $0.49 USD ...»). El orden importa:
+# los más largos primero.
+HEADS = [
+    (("compra como regalo", "gift purchase", "purchase as gift", "purchase as a gift"), "gift"),
+    (("compra en un juego", "compra en el juego", "in-game purchase", "in game purchase"), "ingame"),
+    (("reembolso", "refund"), "refund"),
+    (("conversion", "currency conversion"), "wallet"),
     (("mercado", "market"), "market"),
-    (("fondos", "cartera", "wallet", "funds"), "wallet"),
-    (("en el juego", "in-game", "ingame", "microtrans"), "ingame"),
-    (("compra", "purchase", "adquisici"), "purchase"),
+    (("fondos", "wallet funds", "wallet credit", "credito de la cartera"), "wallet"),
+    (("compra", "purchase", "adquisicion"), "purchase"),
 ]
+# Canje de crédito para la cartera (llega como «Compra Clave de producto» de «$20.00 USD de crédito
+# de la Cartera comprados»): es un fondeo, no un gasto en juegos.
+TOPUP = re.compile(r"cr[eé]dito de la cartera|wallet (credit|funds)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -108,19 +114,33 @@ def parse_history(html: str) -> list[Transaction]:
         payment = next((t for t, p in cells.get("wht_items", []) if p), None)
         currency, total = parse_amount(" ".join(t for t, _ in cells.get("wht_total", [])))
         _, change = parse_amount(" ".join(t for t, _ in cells.get("wht_change", [])))
+        head, from_type = split_type(raw_type)
         result.append(
-            Transaction(parse_date(raw_date), raw_date, items, classify(raw_type), raw_type,
-                        total, currency, payment, change)
+            Transaction(parse_date(raw_date), raw_date, items, classify(raw_type, items), head,
+                        total, currency, payment or from_type, change)
         )
     return result
 
 
-def classify(raw_type: str) -> str:
-    text = _plain(raw_type)
-    for words, kind in KINDS:
-        if any(w in text for w in words):
+def classify(raw_type: str, items: tuple[str, ...] = ()) -> str:
+    if any(TOPUP.search(i) for i in items):
+        return "wallet"
+    text = " ".join(_plain(raw_type).split())
+    for heads, kind in HEADS:
+        if any(text.startswith(h) for h in heads):
             return kind
     return "other"
+
+
+def split_type(raw_type: str) -> tuple[str, str | None]:
+    """«Compra Visa **10» -> («Compra», «Visa **10»). El medio de pago es lo que sigue al encabezado."""
+    text = " ".join(raw_type.split())
+    plain = _plain(text)
+    for heads, _ in HEADS:
+        for h in sorted(heads, key=len, reverse=True):
+            if plain.startswith(h):
+                return text[: len(h)], text[len(h):].strip() or None
+    return text, None
 
 
 def _plain(text: str) -> str:
@@ -184,7 +204,9 @@ class CurrencySummary:
     spent: float = 0.0  # compras y regalos
     refunded: float = 0.0
     by_month: dict[str, float] = field(default_factory=dict)  # neto (compras − reembolsos)
-    by_game: dict[str, float] = field(default_factory=dict)  # neto por juego
+    by_game: dict[str, float] = field(default_factory=dict)  # neto por juego (sin regalos que compraste)
+    gifts: float = 0.0  # parte de `spent` que fueron regalos para otros
+    topups: float = 0.0  # crédito cargado en la cartera (no es gasto: se gasta al comprar)
 
 
 @dataclass
@@ -198,12 +220,19 @@ class HistorySummary:
     unrecognized: list[Transaction]  # sin fecha o sin monto en filas de compra/reembolso
 
 
+def TOPUP_ITEM(t: Transaction) -> bool:
+    return any(TOPUP.search(i) for i in t.items)
+
+
 def summarize(transactions: list[Transaction]) -> HistorySummary:
     by_currency: dict[str, CurrencySummary] = {}
     refunds, unrecognized = [], []
     kinds: dict[str, int] = defaultdict(int)
     for t in transactions:
         kinds[t.kind] += 1
+        if t.kind == "wallet" and t.total is not None and t.currency and t.day and TOPUP_ITEM(t):
+            by_currency.setdefault(t.currency, CurrencySummary(t.currency)).topups += abs(t.total)
+            continue
         if t.kind not in ("purchase", "gift", "refund", "ingame"):
             continue
         if t.total is None or t.currency is None or t.day is None:
@@ -220,6 +249,9 @@ def summarize(transactions: list[Transaction]) -> HistorySummary:
             refunds.append(t)
         else:
             cs.spent += amount
+        if t.kind == "gift":
+            cs.gifts += amount
+            continue
         for name in t.items or ("(sin nombre)",):
             share = amount / max(len(t.items), 1)
             cs.by_game[name] = cs.by_game.get(name, 0.0) + sign * share

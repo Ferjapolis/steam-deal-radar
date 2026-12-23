@@ -613,6 +613,13 @@ def cmd_purchases(settings: Settings, args: argparse.Namespace) -> int:
     for cs in summary.by_currency.values():
         net = cs.spent - cs.refunded
         console.print(f"\n[bold]{cs.currency}[/]: gastado {cs.spent:,.2f} − reembolsado {cs.refunded:,.2f} = [bold]{net:,.2f}[/]")
+        extras = []
+        if cs.gifts:
+            extras.append(f"{cs.gifts:,.2f} del gasto fueron regalos para otros")
+        if cs.topups:
+            extras.append(f"cargaste {cs.topups:,.2f} de crédito en la cartera (no cuenta como gasto: se gasta al comprar)")
+        if extras:
+            console.print("[dim]" + "; ".join(extras) + ".[/]")
         months = Table("Mes", "Neto", title="Por mes", title_justify="left")
         for month, value in sorted(cs.by_month.items())[-12:]:
             months.add_row(month, f"{value:,.2f}")
