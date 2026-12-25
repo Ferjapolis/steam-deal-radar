@@ -159,7 +159,7 @@ La web agrega, por juego, **quién lo desea**, **quién ya lo tiene** y **cuánt
 
 ## Historial
 
-La pestaña **Historial** de la web muestra, con lo que cada `sync` fue guardando:
+La pestaña **Análisis** de la web (antes Historial; `#historial` sigue funcionando) muestra un **radar** con el perfil de cada integrante (juegos, horas, deseos, aporte, aprovecha y % jugado), un **mapa de calor** de horas, juegos o deseos por género o categoría y, con lo que cada `sync` fue guardando:
 
 - **Qué cambió entre dos fechas:** elegís un sync anterior y lo compara con el último (precios que bajaron o subieron, deseos nuevos o borrados, compras detectadas, horas jugadas).
 - **Deseos acumulados** por integrante y del grupo, reconstruidos con la fecha en que Steam dice que se agregó cada juego (no incluye los borrados antes del primer sync).
@@ -172,6 +172,8 @@ Cada `sync` suma un punto: cuanto más seguido lo corras, más útil es. Steam n
 ## Web
 
 `uv run deal-radar web` genera `reports/web/data.json` + `index.html` y los sirve solo en tu máquina (Ctrl+C para salir). Acepta `--min-cut`, `--lookback`, `--port` y `--no-open`. Los datos se calculan al arrancar y se rearman solos al terminar un sync hecho desde la web.
+
+Las pestañas van agrupadas por la pregunta que responden: **Mercado** (Juegos, Deseos: qué conviene comprar), **Lo que tenemos** (Biblioteca, Resumen de juego, Compras: qué hay, cómo se usa y cuánto costó), **Entre nosotros** (Logros: aporte y uso cruzado), **Análisis** (cruces y evolución) y **Sistema** (Ajustes). Todas comparten criterios: el **integrante** elegido en una pestaña se mantiene en las demás (Juegos muestra lo que desea, Deseos sus deseos, Biblioteca y Resumen lo que tiene y juega, Compras lo que gastó); cada persona conserva su color; «en oferta hoy» es cualquier descuento vigente (igual en Deseos y en Biblioteca, mientras que el veredicto COMPRAR es el que alcanza el objetivo); y los montos, horas y fechas se muestran siempre igual (`US$1.234,56`, `$1.234`, `12,5 h`, `07/01/2024`). Sumar una vista nueva es una entrada en `NAV` de `web/index.html`.
 
 La pestaña **Ajustes** reemplaza editar archivos a mano:
 

@@ -127,6 +127,30 @@
     font: 700 .78rem var(--mono); letter-spacing: .1em; text-transform: uppercase; }
   nav button:hover { background: var(--panel); transform: none; box-shadow: none; }
   nav button[aria-pressed="true"] { background: var(--ink); color: #fff; border-bottom-color: var(--pink); }
+  nav { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  .navgroup { display: flex; flex: none; gap: 0 4px; padding-right: 8px; margin-right: 8px; border-right: 2px solid var(--panel); }
+  .navgroup:last-child { border-right: 0; margin: 0 0 0 auto; padding-right: 0; }
+  nav button { flex: none; white-space: nowrap; }
+  .tscroll { max-width: 100%; overflow-x: auto; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 0 14px; align-items: start; }
+  .radar { display: block; width: 100%; max-width: 560px; margin: 0 auto; touch-action: pan-y; }
+  .radar .ring, .radar .spoke { fill: none; stroke: var(--line); stroke-width: 1; }
+  .radar .alabel { fill: var(--text); font: 700 11px var(--mono); letter-spacing: .06em; text-transform: uppercase; }
+  .radar .poly { stroke-width: 2; stroke-linejoin: round; }
+  .legend button { border: 0; background: none; padding: 2px 4px; font: inherit; cursor: pointer; }
+  .legend button[aria-pressed="false"] { opacity: .4; text-decoration: line-through; }
+  .legend .sw { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+  .heatbox { overflow-x: auto; margin-top: 8px; }
+  .heat, .heatscale { --heat: #0b5560; }
+  .heat { display: grid; gap: 2px; font-size: .78rem; min-width: 460px; }
+  .heat .hh { font: 700 .66rem var(--mono); letter-spacing: .06em; text-transform: uppercase; padding: 4px 2px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .heat .rl { display: flex; align-items: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .8rem; padding-right: 6px; }
+  .heat .hc { display: flex; align-items: center; justify-content: center; min-height: 30px; font: 700 .76rem var(--mono); font-variant-numeric: tabular-nums; border: 1px solid var(--line); }
+  .heat .hc.zero { color: var(--muted); font-weight: 400; }
+  .heat .tot { background: none; border: 0; justify-content: flex-end; font-weight: 400; color: var(--muted); white-space: nowrap; }
+  .heatctl { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0; }
+  .heatscale { display: flex; align-items: center; gap: 8px; font: 400 .72rem var(--mono); color: var(--muted); margin-top: 8px; }
+  .heatscale i { width: 120px; height: 10px; border: 1px solid var(--line); background: linear-gradient(90deg, color-mix(in srgb, var(--heat) 10%, var(--card)), var(--heat)); }
 
   button, input, select { font-family: var(--body); color: var(--text); border: 2px solid var(--ink); border-radius: 0; background: var(--card); box-shadow: none; }
   button { transition: background .12s, color .12s; }
@@ -287,16 +311,7 @@
 </header>
 <div class="strip" id="strip" aria-label="Integrantes del grupo" hidden></div>
 <main>
-  <nav>
-    <button id="nav-games" aria-pressed="true">Juegos</button>
-    <button id="nav-history" aria-pressed="false">Historial</button>
-    <button id="nav-play" aria-pressed="false">Resumen de juego</button>
-    <button id="nav-wants" aria-pressed="false">Deseos</button>
-    <button id="nav-library" aria-pressed="false">Biblioteca</button>
-    <button id="nav-badges" aria-pressed="false">Logros</button>
-    <button id="nav-purchases" aria-pressed="false">Compras</button>
-    <button id="nav-settings" aria-pressed="false">Ajustes</button>
-  </nav>
+  <nav id="nav" aria-label="Secciones"></nav>
   <section id="view-games" class="split">
     <aside class="filters-col" aria-label="Filtros">
       <h4>Veredicto</h4>
@@ -312,7 +327,7 @@
           <option value="verdict">Orden: veredicto</option>
           <option value="interest">Orden: interés del grupo</option>
         </select>
-        <select id="member" aria-label="Deseado por"><option value="">Deseado por: todos</option></select>
+        <select id="member" aria-label="Integrante" title="Muestra lo que desea este integrante"></select>
         <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los ya cubiertos (no hace falta comprarlos)</label>
       </div>
     </aside>
@@ -373,6 +388,7 @@
     <div id="wants-body"></div>
   </section>
   <section id="view-history" hidden>
+    <div id="cross"></div>
     <div class="chart">
       <h3>Qué cambió entre dos fechas</h3>
       <p class="muted" id="compare-hint"></p>
@@ -392,12 +408,67 @@
   const el = (tag, text = "", className = "") => Object.assign(document.createElement(tag), { textContent: text, className });
   let data, filter = null;
 
+  // ---------- Criterios comunes: un formato por tipo de dato, una definición por concepto y un integrante para toda la página
+  const num = (v, digits = 0) => v.toLocaleString("es-AR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const usd = (v, digits = 2) => `US$${num(v, digits)}`;
+  const peso = (v) => `$${num(Math.round(v))}`;
+  // Pesos argentinos al dólar elegido en Ajustes (MEP por defecto); "" si no hay cotización
+  const ars = (v) => peso(v * data.fx.rate);
+  const pesos = (v) => (data.fx?.rate ? ` · ≈ ${ars(v)} ARS` : "");
+  const money = (v, cur = "USD", digits = 2) => (cur === "USD" ? usd(v, digits) : cur === "ARS" ? `$${num(v, digits)}` : `${cur} ${num(v, digits)}`);
+  const fmtH = (h) => `${(Math.round(h * 10) / 10).toLocaleString("es-AR")} h`;
+  const fmtDate = (iso) => (iso ? iso.split("-").reverse().join("/") : "—");
+  const pct = (fraction) => `${Math.round(fraction * 100)}%`;
+  const isOnSale = (g) => g.current_cut > 0;  // «en oferta hoy» significa lo mismo en Deseos y en Biblioteca
+  const isCovered = (g) => g.family?.coverage === "covered";  // lo tiene otro, es de un jugador y admite Préstamo familiar
+
+  // El orden del grupo fija el color de cada persona en todas las pestañas
+  let crew = [];
+  const colorOf = (name) => SERIES(Math.max(0, crew.indexOf(name)));
+  function legendOf(names) {
+    const box = el("div", "", "legend");
+    for (const name of names) {
+      const item = el("span"), key = el("span", "", "key");
+      key.style.background = colorOf(name);
+      item.append(key, name);
+      box.append(item);
+    }
+    return box;
+  }
+  function tilesOf(...pairs) {
+    const box = el("div", "", "tiles");
+    for (const [value, label] of pairs) {
+      const tile = el("div", "", "tile");
+      tile.append(el("b", String(value)), label);
+      box.append(tile);
+    }
+    return box;
+  }
+
+  // Integrante elegido: lo comparten Juegos, Deseos, Biblioteca, Resumen de juego y Compras
+  const ALL = "Todo el grupo";
+  let selectedMember = "";
+  const memberSelects = [];
+  function bindMember(id, names) {
+    const select = $(id);
+    select.replaceChildren(new Option(ALL, ""), ...names.map((n) => new Option(n, n)));
+    select.value = selectedMember;
+    select.onchange = () => setMember(select.value);
+    memberSelects.push(select);
+  }
+  function setMember(name) {
+    selectedMember = name;
+    for (const select of memberSelects) select.value = [...select.options].some((o) => o.value === name) ? name : "";
+    renderList();
+    VIEWS.find((v) => v.id === currentView)?.build?.();
+  }
+
   function price(game) {
     const box = el("div", "", "price");
     if (game.current_price === null) return box;
-    const money = (v) => `${game.currency === "USD" ? "US$" : game.currency + " "}${v.toFixed(2)}`;
-    if (game.current_cut) box.append(el("s", money(game.regular)));
-    box.append(el("strong", money(game.current_price)));
+    const m = (v) => money(v, game.currency);
+    if (game.current_cut) box.append(el("s", m(game.regular)));
+    box.append(el("strong", m(game.current_price)));
     if (game.currency === "USD" && data.fx?.rate) box.append(el("div", `≈ ${ars(game.current_price)} ARS`, "ars"));
     if (game.current_cut) box.append(el("div", `−${game.current_cut}%`, "COMPRAR"));
     return box;
@@ -453,7 +524,7 @@
     if (s) {
       if (s.official_low != null) {
         const hit = game.at_low;
-        const chip = el(s.gg_url ? "a" : "span", `Mínimo histórico en EE. UU. (tiendas oficiales) US$${s.official_low.toFixed(2)}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip");
+        const chip = el(s.gg_url ? "a" : "span", `Mínimo histórico en EE. UU. (tiendas oficiales) ${usd(s.official_low)}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip");
         if (s.gg_url?.startsWith("https://gg.deals/")) Object.assign(chip, { href: s.gg_url, target: "_blank", rel: "noopener" });
         box.append(chip);
       }
@@ -462,11 +533,11 @@
         const when = s.lowest_ever_at ? new Date(s.lowest_ever_at * 1000).toLocaleDateString("es-AR", { month: "short", year: "numeric" }) : "";
         const hit = game.at_low && s.official_low == null;
         const label = s.official_low == null ? "Mínimo histórico en EE. UU." : "Mínimo en cualquier tienda (con key shops)";
-        box.append(el("span", `${label} US$${s.lowest_ever.toFixed(2)}${when ? ` (${when})` : ""}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip"));
+        box.append(el("span", `${label} ${usd(s.lowest_ever)}${when ? ` (${when})` : ""}${hit ? " — es el de hoy" : ""}`, hit ? "chip owned" : "chip"));
       }
       if (s.cheaper_than_steam) {
         const d = s.best_other;
-        const chip = el("a", `Más barato en ${d.store}: US$${d.price.toFixed(2)}`, "chip want");
+        const chip = el("a", `Más barato en ${d.store}: ${usd(d.price)}`, "chip want");
         chip.href = `https://www.cheapshark.com/redirect?dealID=${d.deal_id}`;
         chip.target = "_blank";
         chip.rel = "noopener";
@@ -522,7 +593,7 @@
     );
     const s = game.shops;
     if (s?.gg_url?.startsWith("https://gg.deals/")) box.append(linkIcon("deals", "Mínimos en GG.deals", s.gg_url));
-    if (s?.cheaper_than_steam) box.append(linkIcon("cart", `Más barato en ${s.best_other.store}: US$${s.best_other.price.toFixed(2)}`, `https://www.cheapshark.com/redirect?dealID=${s.best_other.deal_id}`));
+    if (s?.cheaper_than_steam) box.append(linkIcon("cart", `Más barato en ${s.best_other.store}: ${usd(s.best_other.price)}`, `https://www.cheapshark.com/redirect?dealID=${s.best_other.deal_id}`));
     return box;
   }
 
@@ -666,7 +737,7 @@
       (!genre || g.details?.genres.includes(genre)) &&
       (!category || g.details?.categories.includes(category)) &&
       (!member || g.family?.wanted_by.includes(member)) &&
-      (!hideOwned || g.family?.coverage !== "covered"));
+      (!hideOwned || !isCovered(g)));
     if ($("sort").value === "interest")
       games = [...games].sort((a, b) => (b.family?.score ?? 0) - (a.family?.score ?? 0));  // estable: desempata el veredicto
     $("games").replaceChildren(...(games.length ? games.map((g) => row(g, "games")) : [el("li", "No hay juegos para mostrar.")]));
@@ -677,10 +748,10 @@
     $("sagas-box").hidden = !sagas.length;
     $("sagas").replaceChildren(...sagas.map((s) => {
       const item = el("li"), info = el("div", "", "info");
-      const players = Object.entries(s.players).map(([who, h]) => `${who} ${h} h`).join(", ");
+      const players = Object.entries(s.players).map(([who, h]) => `${who} ${fmtH(h)}`).join(", ");
       info.append(
         el("strong", s.name),
-        el("div", `Tienen ${s.owned.length} (${s.hours} h${players ? ": " + players : ""}) · ${s.owned.join(", ")}`, "muted"),
+        el("div", `Tienen ${s.owned.length} (${fmtH(s.hours)}${players ? ": " + players : ""}) · ${s.owned.join(", ")}`, "muted"),
         el("div", `Faltan: ${s.wishlist.map((w) => w.title).join(", ")} · los quieren: ${s.wanted_by.join(", ")}`, "muted"),
       );
       item.append(info);
@@ -716,21 +787,16 @@
   };
   const SERIES = (i) => `var(--s${(i % 8) + 1})`;  // el color sigue a la persona, no a su posición en el filtro
   const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
-  const fmtDate = (iso) => iso.split("-").reverse().join("/");
   const pad = (n) => String(n).padStart(2, "0");
   const fmtTick = (ms, spanDays) => {
     const d = new Date(ms);
     return spanDays > 300 ? `${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}` : `${pad(d.getUTCDate())}/${pad(d.getUTCMonth() + 1)}`;
   };
-  const usd = (v) => `US$${v.toFixed(2)}`;
-  // Pesos argentinos al dólar elegido en Ajustes (MEP por defecto); "" si no hay cotización
-  const ars = (v) => `$${Math.round(v * data.fx.rate).toLocaleString("es-AR")}`;
-  const pesos = (v) => (data.fx?.rate ? ` · ≈ ${ars(v)} ARS` : "");
   const fxNote = () => {
     const f = data.fx;
     if (!f?.rate) return "";
     const when = f.updated ? new Date(f.updated).toLocaleString("es-AR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
-    return `${f.label} $${Math.round(f.rate).toLocaleString("es-AR")}${when ? ` (${when})` : ""}`;
+    return `${f.label} ${peso(f.rate)}${when ? ` (${when})` : ""}`;
   };
   const tip = el("div", "", "tip");
   tip.hidden = true;
@@ -871,14 +937,14 @@
   function renderCompare(day) {
     const diff = data.history.compare[day], last = data.history.run_dates.at(-1);
     const line = (text, className = "") => el("div", text, className);
-    const money = (c) => `${usd(c.from)}${c.cut_from ? ` (−${c.cut_from}%)` : ""} → ${usd(c.to)}${c.cut_to ? ` (−${c.cut_to}%)` : ""}`;
+    const moved = (c) => `${usd(c.from)}${c.cut_from ? ` (−${c.cut_from}%)` : ""} → ${usd(c.to)}${c.cut_to ? ` (−${c.cut_to}%)` : ""}`;
     const parts = [
-      section("Precios que bajaron", diff.price_drops.map((c) => line(`${c.title}: ${money(c)}, ${c.pct}%`, "delta"))),
-      section("Precios que subieron", diff.price_rises.map((c) => line(`${c.title}: ${money(c)}, +${c.pct}%`, "delta"))),
+      section("Precios que bajaron", diff.price_drops.map((c) => line(`${c.title}: ${moved(c)}, ${c.pct}%`, "delta"))),
+      section("Precios que subieron", diff.price_rises.map((c) => line(`${c.title}: ${moved(c)}, +${c.pct}%`, "delta"))),
       section("Deseos nuevos", diff.wishlist_added.map((t) => line(t))),
       section("Deseos que salieron de la lista", diff.wishlist_removed.map((t) => line(t))),
       section("Compras detectadas", diff.acquired.map((a) => line(`${a.title} (${a.member})`))),
-      section("Horas jugadas", Object.entries(diff.hours).map(([who, h]) => line(`${who}: ${h > 0 ? "+" : ""}${h} h`))),
+      section("Horas jugadas", Object.entries(diff.hours).map(([who, h]) => line(`${who}: ${h > 0 ? "+" : ""}${fmtH(h)}`))),
     ].filter(Boolean);
     $("compare-body").replaceChildren(...(parts.length ? parts : [el("p", `Sin cambios entre ${fmtDate(day)} y ${fmtDate(last)}.`, "muted")]));
   }
@@ -889,10 +955,204 @@
     t.append(head);
     for (const cells of rows) {
       const row = el("tr");
-      row.append(...cells.map((c) => el("td", c)));
+      row.append(...cells.map((c) => { const td = el("td"); c instanceof Node ? td.append(c) : (td.textContent = c); return td; }));
       t.append(row);
     }
-    return t;
+    return scrollable(t);
+  }
+  /** Envuelve una tabla ancha: en pantallas chicas se desplaza sola en vez de romper la página. */
+  function scrollable(node) {
+    const box = el("div", "", "tscroll");
+    box.append(node);
+    return box;
+  }
+
+  // ---------- Análisis: cruces entre bibliotecas, deseos y compras (radar y mapa de calor)
+  function showTip(event, nodes) {
+    tip.replaceChildren(...nodes);
+    tip.hidden = false;
+    tip.style.left = `${Math.min(event.clientX + 14, innerWidth - tip.offsetWidth - 8)}px`;
+    tip.style.top = `${event.clientY + 14}px`;
+  }
+  const hideTip = () => { tip.hidden = true; };
+
+  /** Perfil de cada integrante en 6 ejes: 100 = el máximo del grupo en ese eje (menos «Jugados», que es un porcentaje real). */
+  function buildRadar() {
+    const p = data.playtime, a = data.achievements;
+    const names = crew.filter((n) => p?.per_member?.[n]?.games);
+    if (names.length < 2) return null;
+    const wishes = Object.fromEntries(names.map((n) => [n, 0]));
+    for (const g of data.games) for (const who of g.family?.wanted_by ?? []) if (who in wishes) wishes[who]++;
+    const row = (n) => a?.rows?.[n];
+    const axes = [
+      { name: "Juegos", raw: (n) => p.per_member[n].games, fmt: (v) => `${num(v)} juegos`, hint: "juegos en su biblioteca" },
+      { name: "Horas", raw: (n) => p.per_member[n].hours, fmt: fmtH, hint: "horas jugadas en total" },
+      { name: "Deseos", raw: (n) => wishes[n], fmt: (v) => `${num(v)} deseos`, hint: "juegos en su lista de deseados" },
+      { name: "Aporte", raw: (n) => row(n)?.value ?? 0, fmt: (v) => usd(v, 0), hint: "valor de lista de su biblioteca" },
+      { name: "Aprovecha", raw: (n) => row(n)?.borrows_value ?? 0, fmt: (v) => usd(v, 0), hint: "lo que se ahorró usando copias de otros" },
+      { name: "Jugados", absolute: true, raw: (n) => (p.per_member[n].games ? (1 - p.per_member[n].unplayed / p.per_member[n].games) * 100 : 0), fmt: (v) => pct(v / 100), hint: "de su biblioteca ya probó" },
+    ].filter((ax) => names.some((n) => ax.raw(n) > 0));
+    if (axes.length < 3) return null;
+    for (const ax of axes) ax.max = Math.max(...names.map((n) => ax.raw(n)), 1e-9);
+    const rel = (ax, n) => (ax.absolute ? ax.raw(n) / 100 : ax.raw(n) / ax.max);
+
+    const card = playCard("Radar: perfil de cada integrante",
+      el("p", "Cada eje va de 0 al máximo del grupo (100); «Jugados» es el porcentaje real de su biblioteca que ya probó. Tocá un nombre para ocultarlo o mostrarlo.", "muted"));
+    const hidden = new Set();
+    const legend = el("div", "", "legend");
+    const host = el("div");
+    const W = 520, H = 440, cx = W / 2, cy = 225, R = 160, k = axes.length;
+    const angle = (i) => -Math.PI / 2 + (i * 2 * Math.PI) / k;
+    const at = (i, r) => [cx + R * r * Math.cos(angle(i)), cy + R * r * Math.sin(angle(i))];
+    const draw = () => {
+      const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "radar", role: "img", "aria-label": "Radar con el perfil de cada integrante" });
+      for (const ring of [0.25, 0.5, 0.75, 1]) svg("polygon", { class: "ring", points: axes.map((_, i) => at(i, ring).join(",")).join(" ") }, root);
+      axes.forEach((ax, i) => {
+        const [x, y] = at(i, 1), [lx, ly] = at(i, 1.16), c = Math.cos(angle(i));
+        svg("line", { class: "spoke", x1: cx, y1: cy, x2: x, y2: y }, root);
+        svg("text", { class: "alabel", x: lx, y: ly + 4, "text-anchor": Math.abs(c) < 0.2 ? "middle" : c > 0 ? "start" : "end" }, root).textContent = ax.name;
+      });
+      for (const who of names.filter((n) => !hidden.has(n))) {
+        const color = colorOf(who);
+        svg("polygon", { class: "poly", points: axes.map((ax, i) => at(i, rel(ax, who)).join(",")).join(" "), fill: color, "fill-opacity": 0.12, stroke: color }, root);
+        axes.forEach((ax, i) => {
+          const [x, y] = at(i, rel(ax, who));
+          svg("circle", { cx: x, cy: y, r: 4, fill: color, stroke: "var(--card)", "stroke-width": 2 }, root);
+          const hit = svg("circle", { cx: x, cy: y, r: 12, fill: "transparent" }, root);
+          const show = (event) => {
+            const line = el("div"), key = el("span", "", "key");
+            key.style.background = color;
+            const share = ax.absolute ? "" : ` · ${Math.round(rel(ax, who) * 100)}% del máximo`;
+            line.append(key, el("strong", ax.fmt(ax.raw(who))), el("span", `${ax.hint}${share}`, "muted"));
+            showTip(event, [el("div", who, "muted"), line]);
+          };
+          hit.onpointerenter = hit.onpointermove = show;
+          hit.onpointerleave = hideTip;
+        });
+      }
+      host.replaceChildren(root);
+    };
+    for (const who of names) {
+      const item = el("button"), sw = el("span", "", "sw");
+      sw.style.background = colorOf(who);
+      item.append(sw, who);
+      item.setAttribute("aria-pressed", "true");
+      item.onclick = () => { hidden.has(who) ? hidden.delete(who) : hidden.add(who); item.setAttribute("aria-pressed", !hidden.has(who)); draw(); };
+      legend.append(item);
+    }
+    const more = el("details");
+    more.append(el("summary", "Ver como tabla"), table(["Integrante", ...axes.map((ax) => ax.name)], names.map((n) => [n, ...axes.map((ax) => `${ax.fmt(ax.raw(n))}${ax.absolute ? "" : ` (${Math.round(rel(ax, n) * 100)})`}`)])));
+    card.append(legend, host, more);
+    draw();
+    return card;
+  }
+
+  /** Integrante × género (o categoría): cuánto se juega, se tiene o se desea de cada uno. */
+  function buildHeatmap() {
+    const hasLib = (data.library ?? []).length > 0 && data.playtime?.has, hasWish = Boolean(data.family);
+    if (!hasLib && !hasWish) return null;
+    const measures = [...(hasLib ? [["hours", "Horas jugadas"], ["games", "Juegos en la biblioteca"]] : []), ...(hasWish ? [["wishes", "Deseos"]] : [])];
+    const card = playCard("Mapa de calor: gustos por integrante");
+    const measureSel = el("select"), bySel = el("select"), perMemberBox = el("label", "", "check");
+    measureSel.setAttribute("aria-label", "Medir");
+    bySel.setAttribute("aria-label", "Agrupar por");
+    measureSel.append(...measures.map(([v, label]) => new Option(label, v)));
+    bySel.append(new Option("Por género", "genre"), new Option("Por categoría", "category"));
+    const perMember = el("input");
+    perMember.type = "checkbox";
+    perMemberBox.append(perMember, " Escala propia de cada integrante");
+    const ctl = el("div", "", "heatctl");
+    ctl.append(measureSel, bySel, perMemberBox);
+    const body = el("div"), note = el("p", "", "muted");
+    const scale = el("div", "", "heatscale");
+    scale.append("menos", el("i"), "más");
+    card.append(ctl, body, scale, note);
+
+    const render = () => {
+      const measure = measureSel.value, by = bySel.value;
+      const universe = measure === "wishes" ? data.games.filter((g) => g.family?.wanted_by?.length) : data.library;
+      const keysOf = (g) => [...new Set(by === "genre" ? g.details?.genres ?? [] : (g.details?.categories ?? []).map(plain))];
+      const common = new Set();
+      if (by === "category") {  // las categorías que casi todos los juegos tienen no distinguen nada
+        const seen = new Map();
+        for (const g of universe) for (const key of keysOf(g)) seen.set(key, (seen.get(key) ?? 0) + 1);
+        for (const [key, n] of seen) if (n / universe.length > 0.8) common.add(key);
+      }
+      const cells = new Map(), memberTotal = {};
+      const add = (key, who, v) => {
+        const r = cells.get(key) ?? {};
+        r[who] = (r[who] ?? 0) + v;
+        cells.set(key, r);
+        memberTotal[who] = (memberTotal[who] ?? 0) + v;
+      };
+      for (const g of universe) {
+        const keys = keysOf(g).filter((key) => !common.has(key));
+        const owners = measure === "wishes" ? g.family.wanted_by : g.family.owned_by;
+        for (const who of owners) for (const key of keys) add(key, who, measure === "hours" ? g.family.owned_hours?.[who] ?? 0 : 1);
+      }
+      const sum = (r) => Object.values(r).reduce((x, y) => x + y, 0);
+      const rows = [...cells].sort((x, y) => sum(y[1]) - sum(x[1]) || x[0].localeCompare(y[0], "es")).slice(0, 14);
+      const cols = crew.filter((n) => memberTotal[n] > 0);
+      if (!rows.length || cols.length < 1) { body.replaceChildren(el("p", "Todavía no hay datos para este cruce.", "muted")); return; }
+      const colMax = Object.fromEntries(cols.map((n) => [n, Math.max(...rows.map(([, r]) => r[n] ?? 0), 1e-9)]));
+      const max = Math.max(...Object.values(colMax));
+      const fmt = measure === "hours" ? fmtH : (v) => num(v);
+      const grid = el("div", "", "heat");
+      grid.style.gridTemplateColumns = `minmax(110px, 1.3fr) repeat(${cols.length}, minmax(52px, 1fr)) 84px`;
+      grid.append(el("div"));
+      for (const who of cols) {
+        const h = el("div", "", "hh");
+        const sw = el("span", "", "sw");
+        sw.style.background = colorOf(who);
+        h.append(sw, who);
+        h.title = who;
+        grid.append(h);
+      }
+      grid.append(el("div", "Total", "hh"));
+      for (const [key, r] of rows) {
+        const label = el("div", key, "rl");
+        label.title = key;
+        grid.append(label);
+        for (const who of cols) {
+          const v = r[who] ?? 0, ratio = v / (perMember.checked ? colMax[who] : max);
+          const cell = el("div", v ? (measure === "hours" ? num(Math.round(v)) : num(v)) : "·", v ? "hc" : "hc zero");
+          if (v) {
+            cell.style.background = `color-mix(in srgb, var(--heat) ${Math.round(10 + 90 * Math.sqrt(ratio))}%, var(--card))`;
+            cell.style.color = ratio > 0.4 ? "#fff" : "var(--text)";
+          }
+          const show = (event) => showTip(event, [
+            el("div", `${who} · ${key}`, "muted"),
+            el("div", `${fmt(v)} · ${memberTotal[who] ? pct(v / memberTotal[who]) : "0%"} del total de ${who}`),
+          ]);
+          cell.onpointerenter = cell.onpointermove = show;
+          cell.onpointerleave = hideTip;
+          grid.append(cell);
+        }
+        grid.append(el("div", fmt(sum(r)), "hc tot"));
+      }
+      const box = el("div", "", "heatbox");
+      box.append(grid);
+      const more = el("details");
+      more.append(el("summary", "Ver como tabla"), table([by === "genre" ? "Género" : "Categoría", ...cols, "Total"], rows.map(([key, r]) => [key, ...cols.map((n) => (r[n] ? fmt(r[n]) : "—")), fmt(sum(r))])));
+      body.replaceChildren(box, more);
+      note.textContent = `Los 14 con más peso del grupo${common.size ? `; se omiten las categorías que casi todos tienen (${[...common].join(", ")})` : ""}. `
+        + "Un juego con varios géneros o categorías suma en cada uno, por eso los porcentajes no suman 100%. "
+        + (perMember.checked ? "El color compara cada columna con su propio máximo." : "El color compara todas las celdas con el máximo de la tabla.");
+    };
+    measureSel.onchange = bySel.onchange = perMember.onchange = render;
+    render();
+    return card;
+  }
+
+  let crossBuilt = false;
+  function buildCross() {
+    if (crossBuilt) return;
+    crossBuilt = true;
+    const cards = [buildRadar(), buildHeatmap()].filter(Boolean);
+    if (!cards.length) return;
+    const box = el("div", "", "pair");
+    box.append(...cards);
+    $("cross").replaceChildren(box);
   }
 
   let historyBuilt = false;
@@ -901,7 +1161,7 @@
     if (historyBuilt || !h) return;
     historyBuilt = true;
     const members = Object.keys(h.wishlist.series);
-    const color = (name) => SERIES(members.indexOf(name));
+    const color = colorOf;
     const cards = [];
 
     const wishSeries = members.map((n) => ({ name: n, color: color(n), values: h.wishlist.series[n] }));
@@ -914,7 +1174,7 @@
       const lib = (field) => members.map((n) => ({ name: n, color: color(n), values: h.library.series[n][field] }));
       cards.push(chartCard({ title: "Juegos en la biblioteca", dates: h.library.dates, series: lib("games"),
         note: "Un punto por sync. Steam no informa la fecha de compra: una compra se nota en el primer sync que la ve." }));
-      cards.push(chartCard({ title: "Horas jugadas acumuladas", dates: h.library.dates, series: lib("hours"), fmt: (v) => `${v} h` }));
+      cards.push(chartCard({ title: "Horas jugadas acumuladas", dates: h.library.dates, series: lib("hours"), fmt: fmtH }));
     }
     $("charts").replaceChildren(...cards.map((c) => c.card));
     cards.forEach((c) => c.draw());
@@ -950,9 +1210,8 @@
 
   // ---------- Resumen de juego
   const hoursOf = (g, member) => (member ? g.hours[member] ?? 0 : Object.values(g.hours).reduce((a, b) => a + b, 0));
-  const fmtH = (h) => `${(Math.round(h * 10) / 10).toLocaleString("es")} h`;
 
-  function barChart(rows, members, valueOf, fmt = fmtH) {
+  function barChart(rows, valueOf, fmt = fmtH) {
     // rows: [{title, by: {miembro: horas}}]; un segmento por integrante, ancho proporcional
     const max = Math.max(...rows.map((r) => valueOf(r)), 1);
     const grid = el("div", "", "bars");
@@ -961,7 +1220,7 @@
       for (const [who, h] of Object.entries(r.by).sort((a, b) => b[1] - a[1])) {
         const seg = el("span");
         seg.style.width = `${(h / max) * 100}%`;
-        seg.style.background = SERIES(members.indexOf(who));
+        seg.style.background = colorOf(who);
         seg.title = `${who}: ${fmtH(h)}`;
         track.append(seg);
       }
@@ -992,25 +1251,14 @@
     const unplayed = member ? p.unplayed.filter((g) => g.owners.includes(member)) : p.unplayed;
     const unplayedCount = member ? p.per_member[member].unplayed : p.unplayed_total;
 
-    const tiles = el("div", "", "tiles");
-    for (const [label, value] of [
-      ["Horas jugadas", fmtH(sum("hours"))],
-      ["Últimas 2 semanas", fmtH(sum("hours_2w"))],
-      [member ? "Juegos" : "Juegos distintos", ownedHere],
-      ["Sin jugar", `${unplayedCount} (${ownedHere ? Math.round((unplayedCount / ownedHere) * 100) : 0}%)`],
-    ]) {
-      const tile = el("div", "", "tile");
-      tile.append(el("b", value), label);
-      tiles.append(tile);
-    }
+    const tiles = tilesOf(
+      [fmtH(sum("hours")), "Horas jugadas"],
+      [fmtH(sum("hours_2w")), "Últimas 2 semanas"],
+      [ownedHere, member ? "Juegos" : "Juegos distintos"],
+      [`${unplayedCount} (${ownedHere ? pct(unplayedCount / ownedHere) : "0%"})`, "Sin jugar"],
+    );
 
-    const legend = el("div", "", "legend");
-    for (const who of members.filter((n) => p.per_member[n].games)) {
-      const item = el("span"), key = el("span", "", "key");
-      key.style.background = SERIES(members.indexOf(who));
-      item.append(key, who);
-      legend.append(item);
-    }
+    const legend = legendOf(members.filter((n) => p.per_member[n].games));
 
     const memberRows = members.map((who) => {
       const s = p.per_member[who];
@@ -1029,13 +1277,13 @@
     const cards = [
       playCard("Por integrante", table(["Integrante", "Juegos", "Horas", "Sin jugar", "2 semanas", "Último juego"], memberRows),
         el("p", "«—» en el último juego: Steam no informa esa fecha para ese perfil.", "muted")),
-      playCard("Más jugados", ...(members.length > 1 && !member ? [legend] : []), barChart(sortedTop, members, total)),
+      playCard("Más jugados", ...(members.length > 1 && !member ? [legend] : []), barChart(sortedTop, total)),
     ];
-    if (recent.length) cards.push(playCard("Jugando últimamente (2 semanas)", barChart(recent, members, total)));
+    if (recent.length) cards.push(playCard("Jugando últimamente (2 semanas)", barChart(recent, total)));
 
     const sagas = p.sagas.filter((s) => !member || s.players[member]);
     if (sagas.length) {
-      cards.push(playCard("Sagas por horas", barChart(sagas.slice(0, 10).map((s) => ({ title: `${s.name} (${s.games.length})`, by: member ? { [member]: s.players[member] } : s.players })), members, total)));
+      cards.push(playCard("Sagas por horas", barChart(sagas.slice(0, 10).map((s) => ({ title: `${s.name} (${s.games.length})`, by: member ? { [member]: s.players[member] } : s.players })), total)));
     }
 
     const backlog = el("details");
@@ -1056,7 +1304,7 @@
         const rows = per.top.map((g) => ({ title: g.title, by: member ? (g.by[member] ? { [member]: g.by[member] } : {}) : g.by })).filter((r) => Object.keys(r.by).length);
         box.replaceChildren(
           el("p", who.length ? who.map(([n, h]) => `${n}: ${fmtH(h)}`).join(" · ") : "Sin horas nuevas en ese período.", "muted"),
-          ...(rows.length ? [barChart(rows, members, total)] : []),
+          ...(rows.length ? [barChart(rows, total)] : []),
         );
       };
       pick.onchange = render;
@@ -1096,33 +1344,27 @@
       body.replaceChildren(el("p", "No hay integrantes cargados: corré sync.", "muted"));
       return;
     }
-    const members = data.family.members, member = $("wants-member").value, onSale = $("wants-sale").checked;
-    const games = data.games.filter((g) => g.family?.wanted_by.length && (!onSale || g.verdict === "COMPRAR"));
+    const members = data.family.members, member = $("wants-member").value, saleOnly = $("wants-sale").checked;
+    const games = data.games.filter((g) => g.family?.wanted_by.length && (!saleOnly || isOnSale(g)));
     const wishes = games.flatMap((game) => game.family.wanted_by.filter((who) => !member || who === member).map((who) => ({ game, who })));
     const wanted = [...new Set(wishes.map((w) => w.game))];
     const shared = wanted.filter((g) => g.family.wanted_by.length > 1).length;
     // lo que otro integrante ya tiene, es de un jugador y admite Préstamo familiar no hace falta comprarlo
-    const covered = wanted.filter((g) => g.family.coverage === "covered");
-    const priced = wanted.filter((g) => g.current_price !== null && g.family.coverage !== "covered");
+    const covered = wanted.filter(isCovered);
+    const priced = wanted.filter((g) => g.current_price !== null && !isCovered(g));
     const sum = (field) => priced.reduce((a, g) => a + (g[field] ?? g.current_price), 0);
     const saved = covered.reduce((a, g) => a + (g.current_price ?? 0), 0);
-    const usd0 = (v) => `US$${Math.round(v).toLocaleString("es")}`;
 
-    const tiles = el("div", "", "tiles");
-    const tile = (value, label) => { const t = el("div", "", "tile"); t.append(el("b", value), label); return t; };
-    tiles.append(tile(wanted.length, "Juegos deseados"), tile(wishes.length, "Deseos en total"));
-    if (!member) tiles.append(tile(shared, "Deseados por 2 o más"));
-    tiles.append(tile(usd0(sum("current_price")), `Costo hoy sin los cubiertos (normal ${usd0(sum("regular"))})${pesos(sum("current_price"))}`));
-    if (covered.length) tiles.append(tile(usd0(saved), `Ahorro: ${covered.length} juegos ya cubiertos por Préstamo familiar${pesos(saved)}`));
+    const tiles = tilesOf(
+      [wanted.length, "Juegos deseados"],
+      [wishes.length, "Deseos en total"],
+      ...(member ? [] : [[shared, "Deseados por 2 o más"]]),
+      [usd(sum("current_price"), 0), `Costo hoy sin los cubiertos (normal ${usd(sum("regular"), 0)})${pesos(sum("current_price"))}`],
+      ...(covered.length ? [[usd(saved, 0), `Ahorro: ${covered.length} juegos ya cubiertos por Préstamo familiar${pesos(saved)}`]] : []),
+    );
 
-    const legend = el("div", "", "legend");
-    for (const who of members) {
-      const item = el("span"), key = el("span", "", "key");
-      key.style.background = SERIES(members.indexOf(who));
-      item.append(key, who);
-      legend.append(item);
-    }
-    const bars = (rows) => barChart(rows, members, count, String);
+    const legend = legendOf(members);
+    const bars = (rows) => barChart(rows, count, String);
 
     const genres = tally(wishes, (g) => g.details?.genres ?? []).slice(0, 12);
     // categorías que casi todos los juegos tienen: no distinguen nada
@@ -1147,7 +1389,7 @@
       .slice(0, 25);
     const topTable = table(["Juego", "Quién lo desea", "Precio hoy"], top.map(({ g, who }) => [
       g.title, who.join(", "),
-      g.family.coverage === "covered" ? `Cubierto: lo tiene ${g.family.owned_by.join(", ")}`
+      isCovered(g) ? `Cubierto: lo tiene ${g.family.owned_by.join(", ")}`
         : g.current_price === null ? "—" : `${usd(g.current_price)}${g.current_cut ? ` (−${g.current_cut}%)` : ""}`,
     ]));
     cards.push(playCard("Juegos más deseados", el("p", "Ordenados por cuántos integrantes los desean; sigue el puntaje de interés del grupo.", "muted"), topTable));
@@ -1167,7 +1409,7 @@
       const rows = members.map((who) => {
         const mine = wishes.filter((w) => w.who === who), own = mine.map((w) => w.game);
         const pick = (keysOf, n) => tally(mine, keysOf).slice(0, n).map((r) => `${plain(r.title)} (${count(r)})`).join(", ") || "—";
-        const cost = own.filter((g) => g.current_price !== null && g.family.coverage !== "covered").reduce((a, g) => a + g.current_price, 0);
+        const cost = own.filter((g) => g.current_price !== null && !isCovered(g)).reduce((a, g) => a + g.current_price, 0);
         return [who, own.length, pick((g) => g.details?.genres ?? [], 3), pick((g) => (g.details?.categories ?? []).filter((c) => !common.has(c)), 3), usd(cost)];
       });
       cards.push(playCard("Perfil de cada integrante", table(["Integrante", "Deseos", "Géneros", "Categorías", "Costo hoy"], rows)));
@@ -1194,7 +1436,7 @@
       && (!genre || g.details?.genres.includes(genre))
       && (!category || g.details?.categories.includes(category))
       && (!$("lib-unplayed").checked || hoursOf(g) === 0)
-      && (!$("lib-sale").checked || g.current_cut > 0)
+      && (!$("lib-sale").checked || isOnSale(g))
       && (!$("lib-wished").checked || g.wished));
     const sort = $("lib-sort").value;
     if (sort === "hours") games = [...games].sort((a, b) => hoursOf(b) - hoursOf(a) || a.title.localeCompare(b.title, "es"));
@@ -1216,12 +1458,8 @@
       return;
     }
     if (root.error) { body.replaceChildren(el("p", root.error, "muted")); return; }
-    if (!root.views[purchasesView]) purchasesView = root.order[0];
+    purchasesView = root.views[selectedMember || "Todos"] ? selectedMember || "Todos" : root.order[0];
     const p = root.views[purchasesView];
-    const money = (v, cur) => `${cur === "USD" ? "US$" : cur === "ARS" ? "$" : `${cur} `}${v.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    const peso = (v) => `$${Math.round(v).toLocaleString("es-AR")}`;
-    const day = (iso) => (iso ? new Date(`${iso}T12:00:00`).toLocaleDateString("es-AR") : "—");
-    const pct = (v) => `${Math.round(v * 100)} %`;
     const cur = (view, code) => view.currencies.find((c) => c.currency === code);
     const sav = (view, code) => view.savings.currencies.find((c) => c.currency === code);
     const members = root.order.filter((n) => n !== "Todos");
@@ -1229,16 +1467,16 @@
     const head = el("div", "", "toolbar");
     if (root.order.length > 1) {
       const select = el("select");
-      for (const name of root.order) select.append(Object.assign(el("option", name === "Todos" ? "Todos juntos" : name), { value: name, selected: name === purchasesView }));
-      select.onchange = () => { purchasesView = select.value; buildPurchases(); };
-      const label = el("label", "Ver: ");
-      label.append(select);
-      head.append(label);
+      select.setAttribute("aria-label", "Integrante");
+      for (const name of root.order) select.append(Object.assign(el("option", name === "Todos" ? ALL : name), { value: name, selected: name === purchasesView }));
+      select.onchange = () => setMember(select.value === "Todos" ? "" : select.value);
+      head.append(select);
     }
+    if (selectedMember && !root.views[selectedMember]) head.append(el("p", `${selectedMember} todavía no cargó su historial de compras: se muestra todo el grupo.`, "muted"));
 
-    const tiles = el("div", "", "tiles");
-    const tile = (big, small) => { const t = el("div", "", "tile"); t.append(el("b", big), document.createTextNode(small)); tiles.append(t); };
-    tile(String(p.count), `transacciones · ${day(p.first)} a ${day(p.last)}`);
+    const stats = [];
+    const tile = (big, small) => stats.push([big, small]);
+    tile(String(p.count), `transacciones · ${fmtDate(p.first)} a ${fmtDate(p.last)}`);
     for (const c of p.currencies) tile(money(c.net, c.currency), `neto en ${c.currency} (${money(c.spent, c.currency)} − ${money(c.refunded, c.currency)})`);
     if (p.pesos) {
       tile(peso(p.pesos.net), `neto en USD pasado a pesos al ${p.pesos.label} de cada día`);
@@ -1292,7 +1530,7 @@
       const sums = Object.entries(p.gifts.totals).map(([c, t]) => `${money(t.given, c)} dados, ${money(t.received, c)} recibidos${t.kept ? `, ${money(t.kept, c)} que se quedó el comprador` : ""}${t.unassigned ? `, ${money(t.unassigned, c)} sin asignar` : ""} en ${c}`).join("; ");
       cards.push(playCard("Regalos",
         el("p", `${sums}. Steam no dice a quién se regaló: se deduce de las bibliotecas (si solo un integrante lo tiene, es suyo; si solo lo tiene quien lo compró, se lo quedó). Lo que todavía nadie tiene queda «sin asignar»: se anota con «deal-radar gift "juego" --to Nombre». El costo es el reparto del carrito según el precio de lista de cada juego, no un precio individual.`, "muted"),
-        table(["Fecha", "Juego", "De", "Para", "Costo", "Descuento"], p.gifts.rows.map((g) => [day(g.day), g.title, g.from, who(g), money(g.paid, g.currency), g.discount ? `−${g.discount} %` : "—"]))));
+        table(["Fecha", "Juego", "De", "Para", "Costo", "Descuento"], p.gifts.rows.map((g) => [fmtDate(g.day), g.title, g.from, who(g), money(g.paid, g.currency), g.discount ? `−${g.discount}%` : "—"]))));
     }
 
     // Ahorro por tipo de descuento de la vista elegida y, en la de todos, comparado entre integrantes
@@ -1317,20 +1555,19 @@
       if (c.cost_per_hour.length) cards.push(playCard(`Costo por hora (${c.currency})`, el("p", "Juegos de tu biblioteca que pagaste; los sin jugar van primero.", "muted"),
         table(["Juego", "Pagado", "Horas", "Por hora"], c.cost_per_hour.map((r) => [r.gift_from ? `${r.title} (regalo de ${r.gift_from})` : r.title, money(r.paid, c.currency), fmtH(r.hours), r.per_hour === null ? "sin jugar" : money(r.per_hour, c.currency)]))));
     }
-    if (p.refunds.length) cards.push(playCard("Reembolsos", table(["Fecha", "Juego", "Monto"], p.refunds.map((r) => [day(r.day), r.title, money(r.amount, r.currency)]))));
-    if (root.games?.length) cards.push(gamesTable(root, money, day, pct));
-    body.replaceChildren(head, tiles, ...cards);
+    if (p.refunds.length) cards.push(playCard("Reembolsos", table(["Fecha", "Juego", "Monto"], p.refunds.map((r) => [fmtDate(r.day), r.title, money(r.amount, r.currency)]))));
+    if (root.games?.length) cards.push(gamesTable(root));
+    body.replaceChildren(head, tilesOf(...stats), ...cards);
   }
 
   // Tabla final: un juego por fila con todo lo vinculable (reseñas, quién lo pagó y a qué descuento) y, por integrante, las horas sobre lo que pagó
-  function gamesTable(root, money, day, pct) {
+  function gamesTable(root) {
     const members = root.members.length ? root.members : [...new Set(root.games.flatMap((g) => Object.keys(g.members)))];
     const box = el("section", "", "chart");
     const search = Object.assign(el("input"), { type: "search", placeholder: "Buscar juego…" });
     const info = el("p", "", "muted");
     const wrap = el("div", "", "scroll");
     wrap.style.maxHeight = "none";
-    const hours = (h) => `${h.toLocaleString("es-AR", { maximumFractionDigits: h < 10 ? 1 : 0 })} h`;
     const cell = (m) => {
       const td = el("td");
       if (!m) { td.textContent = "—"; return td; }
@@ -1338,13 +1575,13 @@
       const paid = m.paid !== null && m.paid > 0.005;
       const line = (text, strong) => { const d = el("div", text, strong ? "" : "muted"); if (strong) d.style.fontWeight = "600"; td.append(d); };
       if (m.gift_from) {  // quien recibe un regalo no lo pagó: solo quién se lo dio, cuándo y cuánto lo juega
-        line(`🎁 de ${m.gift_from}${m.gift_day ? ` · ${day(m.gift_day)}` : ""} · ${played ? hours(m.hours) : m.hours === null ? "no lo tiene" : "sin jugar"}`, true);
+        line(`🎁 de ${m.gift_from}${m.gift_day ? ` · ${fmtDate(m.gift_day)}` : ""} · ${played ? fmtH(m.hours) : m.hours === null ? "no lo tiene" : "sin jugar"}`, true);
       } else if (paid || m.hours !== null || m.refunded) {
-        line(played ? hours(m.hours) : paid ? (m.hours === null ? "no lo tiene" : "sin jugar") : m.refunded ? "reembolsado" : "sin jugar", true);
-        if (paid) line([money(m.paid, m.currency), ...(m.discount ? [`−${m.discount} %`] : []), ...(played ? [`${money(m.paid / m.hours, m.currency)}/h`] : [])].join(" · "));
+        line(played ? fmtH(m.hours) : paid ? (m.hours === null ? "no lo tiene" : "sin jugar") : m.refunded ? "reembolsado" : "sin jugar", true);
+        if (paid) line([money(m.paid, m.currency), ...(m.discount ? [`−${m.discount}%`] : []), ...(played ? [`${money(m.paid / m.hours, m.currency)}/h`] : [])].join(" · "));
         else if (m.hours !== null) line("no lo pagó");
       }
-      for (const o of m.out) line(`🎁 para ${o.to ?? "sin asignar"} · ${day(o.day)} · ${money(o.paid, m.currency)}${o.discount ? ` · −${o.discount} %` : ""}`);  // lo que regalaste no se mide con tus horas
+      for (const o of m.out) line(`🎁 para ${o.to ?? "sin asignar"} · ${fmtDate(o.day)} · ${money(o.paid, m.currency)}${o.discount ? ` · −${o.discount}%` : ""}`);  // lo que regalaste no se mide con tus horas
       if (!td.childNodes.length) td.textContent = "—";
       return td;
     };
@@ -1356,8 +1593,8 @@
       t.append(headRow);
       for (const g of shown) {
         const row = el("tr");
-        row.append(el("td", g.title), el("td", g.reviews ? `${g.reviews.label}${g.reviews.percent ? ` (${g.reviews.percent} %)` : ""}` : "—"),
-          el("td", g.day ? day(g.day) : "—"), el("td", g.discount ? `−${g.discount} %` : "—"),
+        row.append(el("td", g.title), el("td", g.reviews ? `${g.reviews.label}${g.reviews.percent ? ` (${g.reviews.percent}%)` : ""}` : "—"),
+          el("td", g.day ? fmtDate(g.day) : "—"), el("td", g.discount ? `−${g.discount}%` : "—"),
           el("td", Object.entries(g.saved).map(([c, v]) => money(v, c)).join(" + ") || "—"));
         for (const name of members) row.append(cell(g.members[name]));
         row.append(el("td", g.owners ? `${g.owners} de ${members.length}` : "—"));
@@ -1382,8 +1619,7 @@
       body.replaceChildren(el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env, hacé públicos los 'Detalles del juego' y corré sync.", "muted"));
       return;
     }
-    const order = data.playtime?.members ?? a.members;
-    const color = (who) => SERIES(Math.max(0, order.indexOf(who)));
+    const color = colorOf;
     const named = (who) => { const s = el("span"), d = el("span", "", "dot"); d.style.background = color(who); s.append(d, who); return s; };
 
     const note = el("p", "", "muted");
@@ -1403,11 +1639,10 @@
       grid.append(card);
     }
 
-    const money = (v) => `US$${Math.round(v).toLocaleString("es")}`;
     const rows = a.members.filter((n) => a.rows[n]?.visible).map((who) => {
       const r = a.rows[who];
       const share = el("div");
-      share.append(`${money(r.value)} (${Math.round(r.value_share * 100)}%)`);
+      share.append(`${usd(r.value, 0)} (${pct(r.value_share)})`);
       const bar = el("span", "", "share");
       bar.style.width = `${Math.max(2, r.value_share * 100)}%`;
       bar.style.background = color(who);
@@ -1415,24 +1650,17 @@
       const pair = (obj) => Object.entries(obj).map(([n, c]) => `${n} (${c})`).join(", ") || "—";
       return [
         named(who), r.badges.map((b) => b.icon).join(" ") || "—", r.games, share,
-        r.exclusive, `${r.provides} · ${money(r.provides_value)}`, `${r.borrows} · ${money(r.borrows_value)}`,
-        `${r.balance > 0 ? "+" : r.balance < 0 ? "−" : ""}${money(Math.abs(r.balance))}`, pair(r.benefits), pair(r.lenders), r.gifts ?? "—",
+        r.exclusive, `${r.provides} · ${usd(r.provides_value, 0)}`, `${r.borrows} · ${usd(r.borrows_value, 0)}`,
+        `${r.balance > 0 ? "+" : r.balance < 0 ? "−" : ""}${usd(Math.abs(r.balance), 0)}`, pair(r.benefits), pair(r.lenders), r.gifts ?? "—",
       ];
     });
-    const t = table(["Integrante", "Logros", "Juegos", "Valor de su biblioteca", "Solo suyos", "Aporta (juegos · ahorro)", "Aprovecha (juegos · ahorro)", "Balance", "Le ahorra a", "Aprovecha de", "Regalos a otros"], []);
-    for (const cells of rows) {
-      const tr = el("tr");
-      for (const c of cells) { const td = el("td"); typeof c === "object" ? td.append(c) : (td.textContent = c); tr.append(td); }
-      t.append(tr);
-    }
+    const t = table(["Integrante", "Logros", "Juegos", "Valor de su biblioteca", "Solo suyos", "Aporta (juegos · ahorro)", "Aprovecha (juegos · ahorro)", "Balance", "Le ahorra a", "Aprovecha de", "Regalos a otros"], rows);
     const hidden = a.members.filter((n) => !a.rows[n]?.visible);
     const buyers = a.purchases_members ?? [];
     const buyNote = el("p", buyers.length
       ? `Los logros de compras (Papá Noel, Cazaofertas, Veterano, Compulsivo, Arrepentido, Ballena) cuentan solo a quienes cargaron su historial: ${buyers.join(", ")}. Para sumar a otro integrante: deal-radar import-purchases.`
       : "Los logros de compras (Papá Noel, Cazaofertas…) aparecen cuando cargás el historial de compras de algún integrante con deal-radar import-purchases.", "muted");
-    body.replaceChildren(note, buyNote, grid, el("h4", "Aporte y uso cruzado por integrante"), el("div", "", "scroll"), ...(hidden.length ? [el("p", `Sin biblioteca visible: ${hidden.join(", ")} (perfil privado o sin sync).`, "muted")] : []));
-    body.querySelector(".scroll").style.maxHeight = "none";
-    body.querySelector(".scroll").append(t);
+    body.replaceChildren(note, buyNote, grid, el("h4", "Aporte y uso cruzado por integrante"), t, ...(hidden.length ? [el("p", `Sin biblioteca visible: ${hidden.join(", ")} (perfil privado o sin sync).`, "muted")] : []));
   }
 
   // ---------- Ajustes: sync manual y automático, integrantes, claves
@@ -1517,7 +1745,7 @@
       if (ok) { nameIn.value = profileIn.value = ""; await buildSettings(); say($("settings-body").querySelector(".member-msg"), "Agregado. Corré un sync para traer su wishlist y su biblioteca.", "ok"); }
     };
     memberMsg.classList.add("member-msg");
-    cards.push(card("Integrantes", rows, el("h4", "Agregar"), addForm, memberMsg,
+    cards.push(card("Integrantes", scrollable(rows), el("h4", "Agregar"), addForm, memberMsg,
       el("p", "Pegá el link de su perfil de Steam (steamcommunity.com/id/…). Su wishlist y \"Detalles del juego\" tienen que estar en Público.", "muted")));
 
     // ajustes generales
@@ -1530,7 +1758,7 @@
     cutRow.append(field("Descuento objetivo (%)", cut), saveCut);
     const fxSelect = el("select");
     fxSelect.append(new Option("No convertir (solo dólares)", "none"));
-    for (const [kind, info] of Object.entries(data.fx?.rates ?? {})) fxSelect.append(new Option(`${info.label} · $${Math.round(info.sell).toLocaleString("es-AR")}`, kind));
+    for (const [kind, info] of Object.entries(data.fx?.rates ?? {})) fxSelect.append(new Option(`${info.label} · ${peso(info.sell)}`, kind));
     fxSelect.value = st.settings.fx_kind;
     const fxMsg = el("p", "", "msg"), saveFx = el("button", "Guardar", "primary");
     saveFx.onclick = () => guard(fxMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ fx_kind: fxSelect.value }) }), "Guardado: el resumen se armó de nuevo. Recargá la página para verlo.");
@@ -1594,28 +1822,54 @@
     window.poll = poll;
   }
 
-  function showView(name) {
-    for (const view of ["games", "history", "play", "wants", "library", "badges", "purchases", "settings"]) {
-      $(`view-${view}`).hidden = name !== view;
-      $(`nav-${view}`).setAttribute("aria-pressed", name === view);
+  // ---------- Navegación: cada grupo responde una pregunta. Sumar una vista = una entrada acá + su <section id="view-…">
+  const NAV = [
+    { group: "Mercado", views: [  // qué conviene comprar
+      { id: "games", label: "Juegos", hash: "juegos" },
+      { id: "wants", label: "Deseos", hash: "deseos", build: buildWants },
+    ] },
+    { group: "Lo que tenemos", views: [  // biblioteca, uso y gasto
+      { id: "library", label: "Biblioteca", hash: "biblioteca", build: () => buildLibrary() },
+      { id: "play", label: "Resumen de juego", hash: "resumen", build: buildPlaytime },
+      { id: "purchases", label: "Compras", hash: "compras", build: buildPurchases },
+    ] },
+    { group: "Entre nosotros", views: [  // aporte y uso cruzado
+      { id: "badges", label: "Logros", hash: "logros", build: buildBadges },
+    ] },
+    { group: "Análisis", views: [  // cruces entre datos y evolución entre syncs
+      { id: "history", label: "Análisis", hash: "analisis", alias: "historial", build: () => { buildCross(); buildHistory(); redraws.forEach((r) => r.draw()); } },
+    ] },
+    { group: "Sistema", views: [
+      { id: "settings", label: "Ajustes", hash: "ajustes", build: buildSettings },
+    ] },
+  ];
+  const VIEWS = NAV.flatMap((g) => g.views);
+  let currentView = "games";
+  function showView(name, remember = false) {
+    currentView = name;
+    for (const view of VIEWS) {
+      $(`view-${view.id}`).hidden = name !== view.id;
+      $(`nav-${view.id}`).setAttribute("aria-pressed", name === view.id);
     }
-    if (name === "history") { buildHistory(); redraws.forEach((r) => r.draw()); }
-    if (name === "play") buildPlaytime();
-    if (name === "wants") buildWants();
-    if (name === "library") buildLibrary();
-    if (name === "badges") buildBadges();
-    if (name === "purchases") buildPurchases();
     clearTimeout(settingsTimer);
-    if (name === "settings") buildSettings();
+    const view = VIEWS.find((v) => v.id === name);
+    view.build?.();
+    if (remember) window.history.replaceState(null, "", `#${view.hash}`);
+    const tab = $(`nav-${name}`);  // deja a la vista la pestaña activa en la línea con scroll
+    $("nav").scrollTo({ left: Math.max(0, tab.offsetLeft - 24), behavior: "smooth" });
   }
-  $("nav-games").onclick = () => showView("games");
-  $("nav-history").onclick = () => showView("history");
-  $("nav-play").onclick = () => showView("play");
-  $("nav-wants").onclick = () => showView("wants");
-  $("nav-library").onclick = () => showView("library");
-  $("nav-badges").onclick = () => showView("badges");
-  $("nav-purchases").onclick = () => showView("purchases");
-  $("nav-settings").onclick = () => showView("settings");
+  for (const { group, views } of NAV) {
+    const box = el("div", "", "navgroup");
+    box.title = group;
+    for (const view of views) {
+      const button = el("button", view.label);
+      button.id = `nav-${view.id}`;
+      button.setAttribute("aria-pressed", view.id === currentView);
+      button.onclick = () => showView(view.id, true);
+      box.append(button);
+    }
+    $("nav").append(box);
+  }
   $("lib-more").onclick = () => { libShown += LIB_PAGE; buildLibrary(false); };
 
   fetch("data.json", { cache: "no-store" })
@@ -1623,7 +1877,7 @@
     .then((json) => {
       data = json;
       $("meta").textContent = `Generado el ${data.generated_on} · objetivo −${data.min_cut}% · ${data.source}${data.fx?.rate ? ` · ${fxNote()}` : ""}`;
-      const crew = data.family?.members ?? data.playtime?.members ?? [];
+      crew = data.family?.members ?? data.playtime?.members ?? Object.keys(data.history?.wishlist?.series ?? {});
       if (crew.length) {
         const strip = $("strip");
         for (const who of crew) strip.append(el("span", who), " / ");
@@ -1635,40 +1889,34 @@
       fillSelect("category", data.games.flatMap((g) => g.details?.categories ?? []));
       if (data.family && (data.family.members.length > 1 || data.family.has_library)) {
         $("family-filters").hidden = false;
-        fillSelect("member", data.family.members);
+        bindMember("member", crew);
         $("sort").onchange = $("hide-owned").onchange = renderList;
         $("member").parentElement.querySelector("#member").hidden = data.family.members.length < 2;
       }
       if (data.playtime?.has) {
         $("play-filters").hidden = false;
-        $("play-member").append(...data.playtime.members.map((n) => new Option(n, n)));
-        $("play-member").onchange = buildPlaytime;
+        bindMember("play-member", crew);
       }
       if (data.playtime?.has) {
-        $("lib-member").append(...data.playtime.members.map((n) => new Option(n, n)));
+        bindMember("lib-member", crew);
         const fill = (id, values) => $(id).append(...[...new Set(values)].sort((a, b) => a.localeCompare(b, "es")).map((v) => new Option(v, v)));
         fill("lib-genre", (data.library ?? []).flatMap((g) => g.details?.genres ?? []));
         fill("lib-category", (data.library ?? []).flatMap((g) => g.details?.categories ?? []));
-        for (const id of ["lib-member", "lib-genre", "lib-category", "lib-sort", "lib-unplayed", "lib-sale", "lib-wished"]) $(id).onchange = () => buildLibrary();
+        for (const id of ["lib-genre", "lib-category", "lib-sort", "lib-unplayed", "lib-sale", "lib-wished"]) $(id).onchange = () => buildLibrary();
         $("lib-search").oninput = () => buildLibrary();
       }
       if (data.family) {
-        $("wants-member").append(...data.family.members.map((n) => new Option(n, n)));
-        $("wants-member").onchange = $("wants-sale").onchange = buildWants;
+        bindMember("wants-member", crew);
+        $("wants-sale").onchange = buildWants;
       }
       renderSummary();
       renderSagas();
       renderList();
-      if (location.hash === "#historial") showView("history");
-      if (location.hash === "#resumen") showView("play");
-      if (location.hash === "#deseos") showView("wants");
-      if (location.hash === "#biblioteca") showView("library");
-      if (location.hash === "#logros") showView("badges");
-      if (location.hash === "#compras") showView("purchases");
+      const route = VIEWS.find((v) => [v.hash, v.alias].includes(location.hash.slice(1)));
+      if (route) showView(route.id);
       const deep = location.hash.match(/^#juego-(\d+)$/);  // enlace directo al detalle de un juego
       const wanted = deep && data.games.find((g) => g.appid === Number(deep[1]));
       if (wanted) { selected.games = wanted.appid; renderList(); renderDetail(wanted, "games"); }
-      if (location.hash === "#ajustes") showView("settings");
     })
     .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
 </script>
