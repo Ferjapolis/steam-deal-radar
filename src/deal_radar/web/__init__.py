@@ -37,6 +37,7 @@ def build_site(
     achievements: dict | None = None,
     fx: dict | None = None,
     purchases: dict | None = None,
+    catalog: dict[int, dict] | None = None,
 ) -> Path:
     counts = Counter(r.verdict for r in reports)
     data = {
@@ -65,6 +66,7 @@ def build_site(
                 "details": details.get(r.appid) or None,
                 "reviews": (reviews or {}).get(r.appid) or None,
                 "shops": _shops_json((shops or {}).get(r.appid), r.current_price),
+                "catalog": _catalog_json((catalog or {}).get(r.appid), r.current_price, today),
                 "at_low": _at_low(r),
                 "family": _game_family(family, r.appid, (owned_hours or {}).get(r.appid)),
             }
@@ -122,6 +124,34 @@ def _at_low(r) -> bool:
         and r.current_price is not None
         and r.current_price <= r.low_price * 1.02
     )
+
+
+MIN_HOURS_FOR_VALUE = 1.0  # con menos de una hora típica el costo por hora no dice nada
+
+
+def _catalog_json(row: dict | None, price: float | None, today: date) -> dict | None:
+    """Lo que el catálogo público sabe de un juego y sirve para decidir: cuánto se juega de verdad (mediana de
+    la comunidad, que no se infla con unos pocos que juegan cientos de horas), cuánto cuesta cada hora a este
+    precio, qué tan popular es y cuánto hace que salió."""
+    if not row:
+        return None
+    hours = None
+    for key in ("median_playtime_min", "avg_playtime_min"):
+        if row.get(key) and row[key] / 60 >= MIN_HOURS_FOR_VALUE:
+            hours = round(row[key] / 60, 1)
+            break
+    released = row.get("release_date")
+    out = {
+        "hours": hours,
+        "hours_avg": round(row["avg_playtime_min"] / 60, 1) if row.get("avg_playtime_min") else None,
+        "per_hour": round(price / hours, 3) if price and hours and price > 0 else None,
+        "owners": [row["owners_low"], row["owners_high"]] if row.get("owners_high") else None,
+        "metacritic": row.get("metacritic") or None,
+        "released": released.isoformat() if released else None,
+        "age_years": round((today - released).days / 365.25, 1) if released and released <= today else None,
+        "price_us": row.get("price"),
+    }
+    return out if any(v is not None for v in out.values()) else None
 
 
 def _shops_json(shops: dict | None, steam_price: float | None) -> dict | None:

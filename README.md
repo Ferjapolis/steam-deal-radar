@@ -242,3 +242,5 @@ uv run deal-radar datasets show Hades # todo lo que se sabe de un juego, de toda
 ```
 
 Fuentes: el catálogo de FronkonGames en Hugging Face (fecha de salida, precio de lista, dueños estimados, Metacritic, reseñas, horas promedio, géneros) y el historial de precios 2019-2020 de Mendeley, que bloquea la descarga automática: se baja a mano del navegador. Para sumar otra fuente (por ejemplo un dataset de Kaggle, que pide iniciar sesión) hay que agregar su importador en `datasets.py`.
+
+**Qué se usa del catálogo en el análisis:** en la ficha de cada juego de la lista de deseos, las horas de juego típicas (mediana de la comunidad, que no se infla con los pocos que juegan cientos de horas), cuánto cuesta cada hora a este precio (verde hasta US$0,50 por hora, rojo desde US$2), los dueños estimados y cuánto hace que salió; en la lista, el orden «menor costo por hora de juego»; y en *Análisis → Deseos*, la tarjeta «Valor por hora» con los 15 mejores y los 10 más caros. Es una referencia de la comunidad, no de tu grupo, y no cambia los veredictos. Sin catálogo importado todo sigue igual.

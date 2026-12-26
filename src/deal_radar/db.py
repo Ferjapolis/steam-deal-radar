@@ -429,6 +429,16 @@ class Store:
             out[source] = {k: v for k, v in data.items() if k != "appid" and v not in (None, [])}
         return out
 
+    def catalog_for(self, appids: list[int]) -> dict[int, dict]:
+        """Una fila del catálogo por juego, para analizar. Si hay varias fuentes gana la primera por nombre."""
+        if not appids:
+            return {}
+        cur = self.con.execute(
+            "SELECT * FROM dataset_catalog WHERE appid IN (SELECT unnest(?::INTEGER[])) ORDER BY source DESC", [list(appids)]
+        )
+        names = [d[0] for d in cur.description]
+        return {row[0]: dict(zip(names, row)) for row in cur.fetchall()}  # ORDER BY DESC: la fuente preferida pisa al final
+
     def catalog_counts(self) -> dict[str, int]:
         return dict(self.con.execute("SELECT source, count(*) FROM dataset_catalog GROUP BY source").fetchall())
 

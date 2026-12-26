@@ -682,6 +682,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
             for appid, points in store.price_series([a for a in _catalog_appids(store) if a not in wished], itad=False).items()
             if points
         }
+        catalog = store.catalog_for([r.appid for r in reports])
         achievements = _achievements(store, reports, library_prices, settings)
         purchases = _purchases_payload(store, settings, getattr(args, "purchases_path", ""), getattr(args, "fx_kind", None))
     finally:
@@ -703,6 +704,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         achievements=achievements,
         fx=fx,
         purchases=purchases,
+        catalog=catalog,
         today=today,
         min_cut=args.min_cut,
         source="tienda de Steam" if snapshots else "IsThereAnyDeal",

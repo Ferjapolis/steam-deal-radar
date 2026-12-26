@@ -52,3 +52,30 @@ def test_catalog_rows_and_unified_view(tmp_path):
     assert info["reviews"]["percent"] == 80
     assert store.catalog_counts() == {"huggingface-fronkon": 1}
     store.close()
+
+
+def test_catalog_json_gives_cost_per_hour_from_the_median():
+    from datetime import date
+
+    from deal_radar.web import _catalog_json
+
+    row = {"median_playtime_min": 600, "avg_playtime_min": 1200, "owners_low": 50000, "owners_high": 100000, "metacritic": 69,
+           "release_date": date(2019, 9, 19), "price": 6.99}
+    info = _catalog_json(row, 5.0, date(2026, 9, 19))
+    assert info["hours"] == 10.0 and info["hours_avg"] == 20.0 and info["per_hour"] == 0.5  # usa la mediana, no el promedio
+    assert info["owners"] == [50000, 100000] and info["age_years"] == 7.0 and info["metacritic"] == 69
+    # sin mediana usa el promedio; con menos de una hora típica no hay costo por hora; gratis tampoco
+    assert _catalog_json({"avg_playtime_min": 120}, 6.0, date(2026, 1, 1))["per_hour"] == 3.0
+    assert _catalog_json({"median_playtime_min": 30, "avg_playtime_min": 40, "metacritic": 80}, 6.0, date(2026, 1, 1))["per_hour"] is None
+    assert _catalog_json({"median_playtime_min": 600}, 0.0, date(2026, 1, 1))["per_hour"] is None
+    assert _catalog_json(None, 5.0, date(2026, 1, 1)) is None and _catalog_json({}, 5.0, date(2026, 1, 1)) is None
+    assert _catalog_json({"release_date": date(2030, 1, 1)}, 5.0, date(2026, 1, 1))["age_years"] is None  # sin lanzar
+
+
+def test_catalog_for_prefers_one_row_per_game(tmp_path):
+    store = Store(tmp_path / "x.duckdb")
+    store.con.execute("INSERT INTO dataset_catalog (appid, source, name, price) VALUES (1, 'a-fuente', 'Uno A', 1.0), (1, 'b-fuente', 'Uno B', 2.0), (2, 'a-fuente', 'Dos', 3.0)")
+    got = store.catalog_for([1, 2, 3])
+    assert set(got) == {1, 2} and got[1]["name"] == "Uno A"  # gana la primera fuente por nombre
+    assert store.catalog_for([]) == {}
+    store.close()

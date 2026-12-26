@@ -326,6 +326,7 @@
         <select id="sort" aria-label="Orden">
           <option value="verdict">Orden: veredicto</option>
           <option value="interest">Orden: interés del grupo</option>
+          <option value="value">Orden: menor costo por hora de juego</option>
         </select>
         <select id="member" aria-label="Integrante" title="Muestra lo que desea este integrante"></select>
         <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los ya cubiertos (no hace falta comprarlos)</label>
@@ -394,9 +395,9 @@
       <p class="muted" id="compare-hint"></p>
       <select id="compare-from" aria-label="Comparar desde"></select>
       <div id="compare-body"></div>
-    </div>
     <div id="charts"></div>
     <div class="cols" id="lists"></div>
+    </div>
   </section>
 </main>
 <footer>
@@ -411,6 +412,8 @@
   // ---------- Criterios comunes: un formato por tipo de dato, una definición por concepto y un integrante para toda la página
   const num = (v, digits = 0) => v.toLocaleString("es-AR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
   const usd = (v, digits = 2) => `US$${num(v, digits)}`;
+  const VALUE_GOOD = 0.5, VALUE_BAD = 2;  // US$ por hora de juego típico: buen valor / caro
+  const approx = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString("es-AR", { maximumFractionDigits: 1 })} M` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : String(n));
   const peso = (v) => `$${num(Math.round(v))}`;
   // Pesos argentinos al dólar elegido en Ajustes (MEP por defecto); "" si no hay cotización
   const ars = (v) => peso(v * data.fx.rate);
@@ -519,6 +522,21 @@
       const chip = el("span", `${r.label ?? "Reseñas"}: ${r.percent}% (${r.total.toLocaleString("es-AR")})`, "chip");
       if (r.percent < 70 && r.total >= 50) chip.classList.add("warn");
       box.append(chip);
+    }
+    const c = game.catalog;
+    if (c) {
+      if (c.hours) {
+        const chip = el("span", `${c.hours.toLocaleString("es-AR")} h de juego típico${c.per_hour !== null ? ` → ≈ ${usd(c.per_hour)} por hora a este precio` : ""}`, "chip");
+        chip.title = `Mediana de horas de la comunidad (promedio ${c.hours_avg ?? "?"} h). Dato de un dataset público, no del grupo.`;
+        if (c.per_hour !== null && c.per_hour <= VALUE_GOOD) chip.classList.add("owned");
+        else if (c.per_hour !== null && c.per_hour >= VALUE_BAD) chip.classList.add("warn");
+        box.append(chip);
+      }
+      const facts = [
+        c.owners ? `${approx(c.owners[0])}–${approx(c.owners[1])} dueños` : "",
+        c.age_years !== null ? (c.age_years < 1 ? "salió hace menos de un año" : `salió hace ${Math.round(c.age_years)} años`) : "",
+      ].filter(Boolean);
+      if (facts.length) box.append(el("span", facts.join(" · "), "chip"));
     }
     const s = game.shops;
     if (s) {
@@ -697,7 +715,7 @@
       ].filter(Boolean);
       if (facts.length) nodes.push(el("p", facts.join(" · "), "muted"));
     }
-    if (game.reviews || game.shops) nodes.push(market(game));
+    if (game.reviews || game.shops || game.catalog) nodes.push(market(game));
     if (game.family) nodes.push(familyChips(game.family));
     if (d) {
       const genres = el("div");
@@ -738,7 +756,9 @@
       (!category || g.details?.categories.includes(category)) &&
       (!member || g.family?.wanted_by.includes(member)) &&
       (!hideOwned || !isCovered(g)));
-    if ($("sort").value === "interest")
+    if ($("sort").value === "value")
+      games = [...games].sort((a, b) => (a.catalog?.per_hour ?? Infinity) - (b.catalog?.per_hour ?? Infinity));  // los sin dato, al final
+    else if ($("sort").value === "interest")
       games = [...games].sort((a, b) => (b.family?.score ?? 0) - (a.family?.score ?? 0));  // estable: desempata el veredicto
     $("games").replaceChildren(...(games.length ? games.map((g) => row(g, "games")) : [el("li", "No hay juegos para mostrar.")]));
   }
