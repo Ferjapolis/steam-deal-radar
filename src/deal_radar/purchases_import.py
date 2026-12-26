@@ -57,12 +57,63 @@ def clean(t: Transaction) -> Transaction:
     return replace(t, items=items, payment=payment_kind(t.payment))
 
 
+SUMMARY_SHEET = re.compile(r"^compras\s+([A-Za-z]{3})$", re.IGNORECASE)
+SUMMARY_TYPES = {"compra": "purchase", "regalo": "gift", "en juego": "ingame", "reembolso": "refund", "carga": "wallet"}
+GIFT_RECIPIENT = re.compile(r"\s*\(a [^)]*\)\s*$", re.IGNORECASE)
+
+
+def from_summary_workbook(wb) -> list[Transaction] | None:
+    """Planilla ya ordenada, con una hoja por moneda («Compras USD», «Compras ARS») y las columnas Fecha,
+    Juego / artículo, Tipo (Compra, Regalo, En juego, Reembolso, Carga), Pago, Precio lista, Descuento
+    (fracción negativa, -0.3 = 30 %), Total y Movimiento Cartera. None si el libro no tiene ese formato.
+    Un carrito viene como «Juego + Otro»; a un regalo se le saca el «(a destinatario)»; una carga de Cartera
+    pasa a «Crédito de la Cartera», que es como Steam la llama y como la reconoce el resumen."""
+    sheets = [(ws, m.group(1).upper()) for ws in wb.worksheets if (m := SUMMARY_SHEET.match(ws.title.strip()))]
+    if not sheets:
+        return None
+    result = []
+    for ws, currency in sheets:
+        rows = ws.iter_rows(values_only=True)
+        header = [_plain(str(c or "")).strip() for c in next(rows, ())]
+        need = ("fecha", "juego / articulo", "tipo", "total")
+        if any(h not in header for h in need):
+            raise ValueError(f"La hoja «{ws.title}» no tiene las columnas {', '.join(need)}.")
+        col = {h: i for i, h in enumerate(header)}
+        for row in rows:
+            raw_date = row[col["fecha"]]
+            day = raw_date.date() if isinstance(raw_date, datetime) else raw_date if isinstance(raw_date, date) else parse_date(str(raw_date or ""))
+            kind = SUMMARY_TYPES.get(_plain(str(row[col["tipo"]] or "")).strip())
+            if day is None or kind is None or not isinstance(row[col["total"]], (int, float)):
+                continue  # fila vacía o de otro tipo
+            name = str(row[col["juego / articulo"]] or "").strip()
+            if kind == "wallet":
+                items = ("Crédito de la Cartera",)
+            else:
+                items = tuple(i.strip() for i in (GIFT_RECIPIENT.sub("", name) if kind == "gift" else name).split(" + ") if i.strip())
+            list_price = row[col["precio lista"]] if "precio lista" in col else None
+            discount = row[col["descuento"]] if "descuento" in col else None
+            change = row[col["movimiento cartera"]] if "movimiento cartera" in col else None
+            result.append(Transaction(
+                day, day.isoformat(), items or ("(sin nombre)",), kind, str(row[col["tipo"]]).strip(), float(row[col["total"]]), currency,
+                str(row[col["pago"]] or "") if "pago" in col else None,
+                float(change) if isinstance(change, (int, float)) else None,
+                float(list_price) if isinstance(list_price, (int, float)) and kind != "refund" and isinstance(discount, (int, float)) else None,
+                round(-discount * 100) if isinstance(discount, (int, float)) and discount < 0 else None,
+            ))
+    result.sort(key=lambda t: t.day, reverse=True)
+    return [clean(t) for t in result]
+
+
 def from_xlsx(path: Path) -> list[Transaction]:
     """Lee la planilla con las columnas de la página de Steam (Fecha, Artículos, Tipo, Precio, Total y,
     bajo «Cartera», Cambio). Las columnas se buscan por su título, en español o en inglés."""
     from openpyxl import load_workbook
 
-    ws = load_workbook(path, data_only=False).active
+    wb = load_workbook(path, data_only=False)
+    summary = from_summary_workbook(wb)
+    if summary is not None:
+        return summary
+    ws = wb.active
     header_row, cols = None, {}
     for row in ws.iter_rows(min_row=1, max_row=min(ws.max_row, 12)):
         found = {COLUMNS[_plain(str(c.value)).strip()]: c.column - 1 for c in row if c.value and _plain(str(c.value)).strip() in COLUMNS}

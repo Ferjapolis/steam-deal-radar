@@ -101,7 +101,7 @@ Lo gastado en USD también se muestra **en pesos al dólar de cada día de compr
 
 #### Un historial por integrante: `data/purchases/<steamID>.json`
 
-Para cada persona del grupo, pasá su historial (la página de Steam guardada como HTML **o** ese mismo historial pegado en una planilla `.xlsx`) por el importador, y después corré `sync`:
+Para cada persona del grupo, pasá su historial (la página de Steam guardada como HTML **o** ese mismo historial pegado en una planilla `.xlsx`; también se lee una planilla ya ordenada con una hoja por moneda, «Compras USD» y «Compras ARS», con las columnas Fecha, Juego / artículo, Tipo, Pago, Precio lista, Descuento y Total) por el importador, y después corré `sync`:
 
 ```bash
 uv run deal-radar import-purchases ruta\historial.html --member Fer    # o ...\planilla.xlsx --member Feli

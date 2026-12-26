@@ -215,7 +215,7 @@ def payment_kind(text: str | None) -> str | None:
     if plain in ("cartera", "tarjeta", "mixto", "clave"):  # ya categorizado: idempotente
         return plain
     wallet = bool(re.search(r"cartera|wallet", plain))
-    card = bool(re.search(r"visa|master ?card|amex|american express|tarjeta|credit card|debit|paypal", plain))
+    card = bool(re.search(r"visa|master ?card|\bmc\b|amex|american express|tarjeta|credit card|debit|paypal", plain))
     if wallet and card:
         return "mixto"
     if wallet:

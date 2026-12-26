@@ -188,3 +188,40 @@ def test_web_purchases_tab_uses_stored_history_when_no_path_is_set(tmp_path, mon
         assert "No encuentro" in cli._purchases_payload(store, settings, str(tmp_path / "no.html"), "none")["error"]
     finally:
         store.close()
+
+
+def _summary_book(path):
+    wb = Workbook()
+    wb.active.title = "Resumen"
+    usd = wb.create_sheet("Compras USD")
+    usd.append(["Fecha", "Juego / artículo", "Tipo", "Pago", "Precio lista", "Descuento", "Total", "Movimiento Cartera", "Saldo Cartera"])
+    usd.append(["12 dic 2026", "Colt Canyon + Monsters are Coming!", "Compra", "MC 02", 12.98, -0.73, 3.48, None, None])
+    usd.append(["5 sep 2026", "The Scouring (a OtroUsuario)", "Regalo", "Cartera 0.84 + MC 2.15", 12.99, None, 12.99, -0.84, 0])
+    usd.append(["16 ago 2026", "Carga de Cartera", "Carga", "Clave de producto", 10, None, 10, 10, 20])
+    usd.append(["29 ago 2024", "Vermintide 2 - 5 DLC", "Reembolso", "A la Cartera", None, None, 4.95, 4.95, 5])
+    usd.append(["1 ene 2024", "Algo en juego", "En juego", "Cartera", 9.99, None, 9.99, -9.99, 0])
+    ars = wb.create_sheet("Compras ARS")
+    ars.append(["Fecha", "Juego / artículo", "Tipo", "Pago", "Precio lista", "Descuento", "Total", "Movimiento Cartera", "Saldo Cartera"])
+    ars.append(["18 nov 2023", "SIGNALIS", "Compra", "MC 06", 1239.99, -0.11, 1101.39, None, None])
+    wb.save(path)
+
+
+def test_summary_workbook_with_a_sheet_per_currency(tmp_path):
+    book = tmp_path / "niko.xlsx"
+    _summary_book(book)
+    transactions, _ = read_history(book)
+    got = {t.items: t for t in transactions}
+    cart = got[("Colt Canyon", "Monsters are Coming!")]
+    assert (cart.kind, cart.total, cart.currency, cart.payment, cart.list_price, cart.discount_pct) == ("purchase", 3.48, "USD", "tarjeta", 12.98, 73)
+    gift = got[("The Scouring",)]
+    assert (gift.kind, gift.payment, gift.wallet_change) == ("gift", "mixto", -0.84)  # sin «(a destinatario)» ni dígitos
+    assert got[("Crédito de la Cartera",)].kind == "wallet" and got[("Crédito de la Cartera",)].payment == "clave"
+    assert got[("Vermintide 2 - 5 DLC",)].kind == "refund" and got[("Vermintide 2 - 5 DLC",)].list_price is None
+    assert got[("Algo en juego",)].kind == "ingame" and got[("SIGNALIS",)].currency == "ARS"
+    assert [t.day for t in transactions] == sorted((t.day for t in transactions), reverse=True)
+    from deal_radar.purchases import summarize
+
+    usd = summarize(transactions).by_currency["USD"]
+    assert round(usd.spent, 2) == 3.48 + 12.99 + 9.99 and usd.refunded == 4.95 and usd.gifts == 12.99 and usd.topups == 10
+    text = json.dumps(to_doc(transactions, "Niko", "1"), ensure_ascii=False)
+    assert "MC" not in text and "OtroUsuario" not in text and "0.84 +" not in text  # ni tarjeta ni destinatarios
