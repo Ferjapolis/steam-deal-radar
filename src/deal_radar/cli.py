@@ -476,6 +476,10 @@ def _known_lows(store: Store) -> dict[int, tuple[float, date | None, str, float]
             other = lows.get(appid)  # la fecha de CheapShark vale solo si es el mismo mínimo
             same = other is not None and abs(other[0] - low) <= max(0.01, 0.01 * low)
             lows[appid] = (low, other[1] if same else None, "GG.deals", data["us_regular"])
+    for appid, (low, day, regular) in store.dataset_lows("mendeley").items():  # abril 2019 - agosto 2020
+        other = lows.get(appid)
+        if other is None or low < other[0] * 0.99:  # solo si no había mínimo o es más bajo que el conocido
+            lows[appid] = (low, day, "Mendeley (2019-2020)", regular)
     return lows
 
 
@@ -862,9 +866,9 @@ def cmd_datasets(settings: Settings, args: argparse.Namespace) -> int:
         for source in ds.SOURCES:
             present = all((folder / source.key / f).exists() for f in source.files)
             rows = counts.get(source.key, 0)
-            family = store.con.execute(
-                "SELECT count(*) FROM dataset_catalog WHERE source = ? AND appid IN (SELECT unnest(?::INTEGER[]))", [source.key, list(wanted)]
-            ).fetchone()[0] if rows else 0
+            known = store.dataset_appids(source.key)
+            rows = len(known)
+            family = len(known & wanted)
             table.add_row(source.title, "[green]bajado[/]" if present else "[yellow]falta[/]", f"{rows:,}" if rows else "—",
                           f"{family} de {len(wanted)}" if rows else "—", source.what)
         console.print(table)

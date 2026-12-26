@@ -240,7 +240,10 @@ def _decide(r: GameReport, *, min_cut: int, observations: int) -> None:
     if r.current_cut >= min_cut or at_low:
         bits = [f"−{r.current_cut}% ahora ({money(r.current_price)})"]
         if r.low_price is not None:
-            where = (" en tiendas oficiales" if r.low_source == "GG.deals" else " en cualquier tienda") if r.low_source else ""
+            where = ""
+            if r.low_source:
+                where = {"GG.deals": " en tiendas oficiales"}.get(r.low_source) or (
+                    " en Steam EE. UU. (2019-2020)" if r.low_source.startswith("Mendeley") else " en cualquier tienda")
             bits.append(
                 f"en su mínimo histórico{where}" if at_low else f"mínimo histórico{where} {money(r.low_price)}"
             )

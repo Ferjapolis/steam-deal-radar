@@ -134,6 +134,17 @@ CREATE TABLE IF NOT EXISTS dataset_catalog (
     publishers   VARCHAR,  -- JSON
     PRIMARY KEY (appid, source)
 );
+
+-- Precios diarios de datasets públicos (US$ de la tienda de EE. UU.): una fila por juego, fuente y día.
+CREATE TABLE IF NOT EXISTS dataset_prices (
+    appid        INTEGER NOT NULL,
+    source       VARCHAR NOT NULL,
+    day          DATE    NOT NULL,
+    initial      DOUBLE,   -- precio de lista ese día
+    final        DOUBLE,   -- precio cobrado ese día
+    discount_pct INTEGER,
+    PRIMARY KEY (appid, source, day)
+);
 """
 
 
@@ -438,6 +449,24 @@ class Store:
         )
         names = [d[0] for d in cur.description]
         return {row[0]: dict(zip(names, row)) for row in cur.fetchall()}  # ORDER BY DESC: la fuente preferida pisa al final
+
+    def dataset_appids(self, source: str) -> set[int]:
+        """Juegos que una fuente conoce, ya sea en el catálogo o con precios."""
+        rows = self.con.execute(
+            "SELECT appid FROM dataset_catalog WHERE source = ? UNION SELECT appid FROM dataset_prices WHERE source = ?", [source, source]
+        ).fetchall()
+        return {r[0] for r in rows}
+
+    def dataset_lows(self, source: str) -> dict[int, tuple[float, date, float]]:
+        """Mínimo cobrado de cada juego en una fuente de precios: (precio, día en que se vio, precio de lista más alto)."""
+        rows = self.con.execute(
+            """
+            SELECT appid, min(final), arg_min(day, final), max(initial)
+            FROM dataset_prices WHERE source = ? AND final > 0 AND initial > 0 GROUP BY appid
+            """,
+            [source],
+        ).fetchall()
+        return {appid: (low, day, regular) for appid, low, day, regular in rows}
 
     def catalog_counts(self) -> dict[str, int]:
         return dict(self.con.execute("SELECT source, count(*) FROM dataset_catalog GROUP BY source").fetchall())

@@ -79,3 +79,54 @@ def test_catalog_for_prefers_one_row_per_game(tmp_path):
     assert set(got) == {1, 2} and got[1]["name"] == "Uno A"  # gana la primera fuente por nombre
     assert store.catalog_for([]) == {}
     store.close()
+
+
+def _price_zip(path, cents: bool):
+    import zipfile
+
+    scale = 100 if cents else 1
+    def fmt(v):
+        return str(int(round(v * scale))) if cents else f"{v:.2f}"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("PriceHistory/100.csv", "Date,Initialprice,Finalprice,Discount\n"
+                   f"2019-04-07,{fmt(20)},{fmt(20)},0\n2019-04-08,{fmt(20)},{fmt(10)},50\n2019-04-09,{fmt(20)},{fmt(5)},75\n2019-04-09,{fmt(20)},{fmt(5)},75\n")
+        z.writestr("PriceHistory/200.csv", "Date,Initialprice,Finalprice,Discount\n10-05-2020,10.00,10.00,0\n11-05-2020,10.00,6.00,40\n".replace("10.00", fmt(10)).replace("6.00", fmt(6)))
+        z.writestr("PriceHistory/400.csv", f"Date,Initialprice,Finalprice,Discount\n2019-05-01,{fmt(9.99)},{fmt(9.99)},0\n")  # con centavos: así se distingue dólares de centavos
+        z.writestr("PriceHistory/leeme.txt", "no es un csv")
+        z.writestr("PriceHistory/300.csv", "otra,cosa\n1,2\n")  # columnas que no son las del dataset: se ignora
+
+
+def test_import_mendeley_prices_in_dollars_or_cents(tmp_path):
+    for cents in (False, True):
+        folder = tmp_path / ("c" if cents else "d") / "datasets"
+        (folder / "mendeley").mkdir(parents=True)
+        _price_zip(folder / "mendeley" / "PriceHistory.zip", cents)
+        (folder / "mendeley" / "applicationInformation.csv").write_text(
+            "appid,type,name,releasedate,freetoplay\n100,game,Uno,2018-01-02,0\n200,game,Dos,15-03-2019,0\n", encoding="utf-8")
+        store = Store(tmp_path / ("c" if cents else "d") / "x.duckdb")
+        assert datasets.import_all(store, folder)["mendeley"] == 3  # los juegos con precios: 100, 200 y 400
+        lows = store.dataset_lows("mendeley")
+        assert set(lows) == {100, 200, 400}
+        low, day, regular = lows[100]
+        assert (low, day.isoformat(), regular) == (5.0, "2019-04-09", 20.0)  # el día repetido cuenta una vez
+        assert lows[200][0] == 6.0 and lows[200][1].isoformat() == "2020-05-11"  # fecha día-mes-año
+        n = store.con.execute("SELECT count(*), max(discount_pct) FROM dataset_prices WHERE appid = 100").fetchone()
+        assert n == (3, 75)
+        assert store.catalog_rows(200)["mendeley"]["release_date"] == "2019-03-15" and store.dataset_appids("mendeley") == {100, 200, 400}
+        store.close()
+
+
+def test_known_lows_use_mendeley_only_when_it_is_lower_or_alone(tmp_path):
+    from datetime import date
+
+    store = Store(tmp_path / "x.duckdb")
+    store.con.execute(
+        "INSERT INTO dataset_prices VALUES (1, 'mendeley', DATE '2020-01-01', 20, 3, 85), (2, 'mendeley', DATE '2020-01-01', 20, 9, 55), (3, 'mendeley', DATE '2020-01-01', 20, 9, 55)"
+    )
+    store.save_external(2, "ggdeals", {"retail_low": 5.0, "us_regular": 20.0})  # más barato que el de Mendeley: gana GG.deals
+    store.save_external(3, "ggdeals", {"retail_low": 12.0, "us_regular": 20.0})  # Mendeley vio algo más bajo: gana Mendeley
+    lows = cli._known_lows(store)
+    assert lows[1] == (3.0, date(2020, 1, 1), "Mendeley (2019-2020)", 20.0)  # sin otra fuente
+    assert lows[2][0] == 5.0 and lows[2][2] == "GG.deals"
+    assert lows[3][0] == 9.0 and lows[3][2].startswith("Mendeley")
+    store.close()
