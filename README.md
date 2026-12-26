@@ -229,3 +229,16 @@ uv run pytest
 ```
 
 Los tests mockean Steam e ITAD (no hacen red) e incluyen un recorrido completo `sync` → `sync` incremental → `report`.
+
+## Datasets públicos
+
+`deal-radar datasets` junta datasets públicos de Steam en una tabla propia de la base (`dataset_catalog`, una fila por juego y fuente), para cruzarlos con lo que ya tiene el proyecto. Los archivos van en `data/datasets/<fuente>/` y no se suben a git.
+
+```
+uv run deal-radar datasets            # estado: qué fuentes están, cuántos juegos y cuántos de la familia
+uv run deal-radar datasets fetch      # baja el catálogo de Hugging Face (~190 MB)
+uv run deal-radar datasets import     # normaliza lo bajado a la tabla
+uv run deal-radar datasets show Hades # todo lo que se sabe de un juego, de todas las fuentes
+```
+
+Fuentes: el catálogo de FronkonGames en Hugging Face (fecha de salida, precio de lista, dueños estimados, Metacritic, reseñas, horas promedio, géneros) y el historial de precios 2019-2020 de Mendeley, que bloquea la descarga automática: se baja a mano del navegador. Para sumar otra fuente (por ejemplo un dataset de Kaggle, que pide iniciar sesión) hay que agregar su importador en `datasets.py`.

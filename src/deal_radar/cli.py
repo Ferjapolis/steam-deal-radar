@@ -815,6 +815,65 @@ def cmd_import_purchases(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_datasets(settings: Settings, args: argparse.Namespace) -> int:
+    """Datasets públicos unidos en la tabla dataset_catalog: estado, bajar, importar y ver un juego."""
+    from rich.table import Table
+
+    from . import datasets as ds
+
+    folder = ds.datasets_dir(settings.db_path)
+    if args.action == "fetch":
+        try:
+            with console.status("Bajando el catálogo de Hugging Face (~190 MB)..."):
+                path = ds.fetch_hf(folder, force=args.force)
+        except httpx.HTTPError as exc:
+            console.print(f"[red]No pude bajarlo: {exc}[/]")
+            return 1
+        console.print(f"Catálogo de Hugging Face en [bold]{path}[/]. Corré `deal-radar datasets import`.")
+        return 0
+    store = Store(settings.db_path)
+    try:
+        if args.action == "import":
+            with console.status("Importando datasets..."):
+                done = ds.import_all(store, folder)
+            for source in ds.SOURCES:
+                rows = done.get(source.key)
+                console.print(f"{source.title}: " + (f"[bold]{rows:,}[/] juegos" if rows else "[yellow]sin importar[/] (falta el archivo o todavía no hay importador)"))
+            return 0
+        if args.action == "show":
+            matches = [(a, t) for a, t in store.titles().items() if args.title.lower() in t.lower()]
+            if not matches:
+                found = store.con.execute("SELECT appid, name FROM dataset_catalog WHERE lower(name) LIKE ? LIMIT 5", [f"%{args.title.lower()}%"]).fetchall()
+                matches = [(a, n) for a, n in found]
+            if not matches:
+                console.print(f"[yellow]No encuentro «{args.title}» en la base ni en los datasets.[/]")
+                return 1
+            for appid, name in matches[:3]:
+                console.print(f"[bold]{name}[/] (appid {appid})")
+                console.print_json(json.dumps(ds.unified(store, appid), ensure_ascii=False, default=str))
+            return 0
+        counts = store.catalog_counts()
+        wanted = set(_catalog_appids(store))
+        table = Table(title="Datasets unidos", show_lines=False)
+        for column in ("Fuente", "Archivo", "Juegos", "De la familia", "Aporta"):
+            table.add_column(column)
+        for source in ds.SOURCES:
+            present = all((folder / source.key / f).exists() for f in source.files)
+            rows = counts.get(source.key, 0)
+            family = store.con.execute(
+                "SELECT count(*) FROM dataset_catalog WHERE source = ? AND appid IN (SELECT unnest(?::INTEGER[]))", [source.key, list(wanted)]
+            ).fetchone()[0] if rows else 0
+            table.add_row(source.title, "[green]bajado[/]" if present else "[yellow]falta[/]", f"{rows:,}" if rows else "—",
+                          f"{family} de {len(wanted)}" if rows else "—", source.what)
+        console.print(table)
+        missing = [s for s in ds.SOURCES if not all((folder / s.key / f).exists() for f in s.files)]
+        for s in missing:
+            console.print(f"{'Corré `deal-radar datasets fetch`' if s.auto else f'Bajalo a mano desde {s.url} y dejá ' + ', '.join(s.files) + f' en {folder / s.key}'} ({s.key}).")
+        return 0
+    finally:
+        store.close()
+
+
 def cmd_gift(settings: Settings, args: argparse.Namespace) -> int:
     """Anota a quién le regalaste un juego (el historial de Steam no lo dice) en el JSON del comprador."""
     recipient = None
@@ -1077,6 +1136,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_imp.add_argument("--member", help="integrante de quien es el historial (nombre en family.toml)")
     p_imp.add_argument("--force", action="store_true", help="reemplazar el archivo guardado aunque el nuevo tenga menos transacciones")
     p_imp.set_defaults(func=cmd_import_purchases)
+
+    p_ds = sub.add_parser("datasets", help="datasets públicos de Steam unidos en una tabla propia (status, fetch, import, show)")
+    p_ds.add_argument("action", nargs="?", choices=["status", "fetch", "import", "show"], default="status")
+    p_ds.add_argument("title", nargs="?", default="", help="con show: parte del título del juego")
+    p_ds.add_argument("--force", action="store_true", help="con fetch: bajarlo de nuevo aunque ya esté")
+    p_ds.set_defaults(func=cmd_datasets)
 
     p_gift = sub.add_parser("gift", help="anota a quién le regalaste un juego (Steam no lo informa); sin esto se deduce de las bibliotecas")
     p_gift.add_argument("title", help="parte del título del juego regalado")

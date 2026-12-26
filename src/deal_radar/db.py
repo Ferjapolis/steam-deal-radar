@@ -110,6 +110,30 @@ CREATE TABLE IF NOT EXISTS external_data (
     fetched_at TIMESTAMP NOT NULL,
     PRIMARY KEY (appid, source)
 );
+
+-- Datasets públicos unidos (ver datasets.py): una fila por juego y fuente.
+CREATE TABLE IF NOT EXISTS dataset_catalog (
+    appid        INTEGER NOT NULL,
+    source       VARCHAR NOT NULL,
+    name         VARCHAR,
+    release_date DATE,
+    price        DOUBLE,   -- precio de lista en US$ al momento del dataset
+    owners_low   BIGINT,   -- dueños estimados (rango)
+    owners_high  BIGINT,
+    peak_ccu     BIGINT,
+    metacritic   INTEGER,
+    positive     BIGINT,
+    negative     BIGINT,
+    recommendations BIGINT,
+    achievements BIGINT,
+    avg_playtime_min    BIGINT,
+    median_playtime_min BIGINT,
+    genres       VARCHAR,  -- JSON
+    categories   VARCHAR,  -- JSON
+    developers   VARCHAR,  -- JSON
+    publishers   VARCHAR,  -- JSON
+    PRIMARY KEY (appid, source)
+);
 """
 
 
@@ -389,6 +413,24 @@ class Store:
             "SELECT appid, data, fetched_at FROM external_data WHERE source = ?", [source]
         ).fetchall()
         return {appid: (json.loads(raw), at) for appid, raw, at in rows}
+
+    def catalog_rows(self, appid: int) -> dict[str, dict]:
+        """Lo que cada dataset sabe de un juego: fuente -> campos."""
+        cur = self.con.execute("SELECT * FROM dataset_catalog WHERE appid = ?", [appid])
+        names = [d[0] for d in cur.description]
+        out = {}
+        for row in cur.fetchall():
+            data = dict(zip(names, row))
+            for key in ("genres", "categories", "developers", "publishers"):
+                data[key] = json.loads(data[key]) if data[key] else []
+            if data["release_date"]:
+                data["release_date"] = data["release_date"].isoformat()
+            source = data.pop("source")
+            out[source] = {k: v for k, v in data.items() if k != "appid" and v not in (None, [])}
+        return out
+
+    def catalog_counts(self) -> dict[str, int]:
+        return dict(self.con.execute("SELECT source, count(*) FROM dataset_catalog GROUP BY source").fetchall())
 
     def wishlist_games(self) -> list[GameRow]:
         rows = self.con.execute(
