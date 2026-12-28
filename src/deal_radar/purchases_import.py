@@ -158,7 +158,7 @@ def from_xlsx(path: Path) -> list[Transaction]:
 
 
 def to_doc(transactions: list[Transaction], member: str, steamid: str) -> dict:
-    """El JSON de `data/purchases/<steamID>.json`; el formato está en el README."""
+    """El JSON de `data/purchases/<steamID>.json`; el formato está en data/README.md."""
     rows = []
     for t in transactions:
         row = {

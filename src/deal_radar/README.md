@@ -1,0 +1,84 @@
+# deal_radar (paquete)
+
+El código del proyecto. Volver al [README principal](../../README.md). La web tiene su propio [README](web/README.md); los archivos de datos, el calendario y los datasets, el de [data/](../../data/README.md).
+
+## Módulos
+
+| Módulo | Qué hace |
+|---|---|
+| `cli.py` | Punto de entrada (`deal-radar ...`) y orquestación: `sync`, `report`, `web`, `pdf`, `purchases`, `invested`, `import-purchases`, `gift`, `datasets`, `calendar`. Arma el payload de la web (`_build_web`). |
+| `db.py` | Esquema DuckDB y la clase `Store` (todas las consultas). |
+| `steam.py`, `itad.py`, `cheapshark.py`, `ggdeals.py`, `fx.py` | Clientes de datos: Steam, IsThereAnyDeal (hoy suspendido), CheapShark, GG.deals y cotización del dólar. |
+| `analysis.py`, `history.py`, `calendar.py` | Proyección (COMPRAR/ESPERAR/DIFÍCIL), evolución entre syncs y ofertas estacionales. |
+| `profiles.py` | Busca un perfil en steamid.io (con Steam de respaldo) y comprueba que su wishlist y biblioteca se puedan leer, antes de sumarlo al grupo. |
+| `family.py`, `playtime.py`, `achievements.py`, `dlc.py` | Grupo familiar, horas y costo por hora, logros internos y DLC. |
+| `purchases.py`, `purchases_import.py`, `purchases_fx.py`, `invested.py` | Historial de compras, regalos, pesos y lo invertido. |
+| `datasets.py` | Importadores de datasets públicos (Hugging Face, Mendeley, SteamCozy). |
+| `web/`, `webapp.py` | La web y su servidor. |
+| `report.py`, `pdf.py` | Salidas de texto/CSV y el PDF para compartir. |
+
+Flujo: `sync` baja y guarda en DuckDB → `_build_web` calcula el payload → `reports/web/data.json` + `index.html` → el navegador pinta.
+
+## Fichas de los juegos
+
+`sync` guarda además la ficha de cada juego desde la tienda de Steam (portada, descripción, géneros, categorías, desarrollador, lanzamiento y Metacritic) en la tabla `game_details`. Se pide una sola vez por juego (los que no salieron todavía, en cada `sync`). La web las muestra y permite filtrar por género y categoría.
+
+### DLC
+
+La ficha de un juego trae la lista de sus DLC (`type`, `dlc` y, en un DLC, `fullgame`). `sync` guarda esa lista, pide el nombre en inglés de cada DLC (como los pone el historial de compras) y la web los muestra **bajo su juego base**: en la tarjeta (`DLC: 3 de 12`), en el detalle (quién compró cada uno, cuánto y cuándo) y, en Compras, como filas sangradas debajo del juego. Las fichas guardadas antes de este cambio se completan de a 150 por sync. Los DLC se reconocen en las compras por el nombre (igual, o igual hasta una coma o guion); ante un empate dudoso no se asigna ninguno. La casilla **Ocultar DLC** (Juegos, Biblioteca y la tabla de Compras) los saca de la vista, y el valor por hora de Análisis no los cuenta porque sus horas se juegan en el juego base. Steam no entrega los DLC en las bibliotecas: solo se sabe quién tiene cuáles por el historial de compras.
+
+## Reseñas y otras tiendas
+
+`sync` suma dos fuentes sin clave (si fallan, el sync sigue sin ellas):
+
+- **Reseñas de Steam** (`IStoreBrowseService`): etiqueta, total y % positivo. Se renuevan cada 7 días.
+- **GG.deals** (opcional, con `GGDEALS_API_KEY` en `.env`): **mínimo histórico en tiendas oficiales** (sin key shops), 100 juegos por consulta, se renueva cada 7 días. Gratis para uso personal, con crédito a GG.deals en la web. No soporta Argentina: se consulta la región `us` (US$). Si hay clave, su mínimo manda sobre el de CheapShark en el veredicto COMPRAR (usa además el precio de lista de EE. UU. de la tienda de Steam para trasladarlo por proporción).
+- **CheapShark**: **mínimo histórico** y precio en otras tiendas (GOG, Humble, etc.), siempre en US$. Se renuevan en cada `sync` (como mucho una vez cada 20 h).
+
+La web las muestra como chips en cada juego: reseñas (en rojo si son < 70% con ≥ 50 reseñas), mínimo histórico (verde si el precio de hoy lo iguala) y "Más barato en X" cuando otra tienda le gana a Steam. Sin clave de ITAD, el mínimo de CheapShark alimenta el veredicto COMPRAR (ver arriba); con clave se usa el historial de ITAD. Las reseñas son solo informativas.
+
+CheapShark limita las consultas, así que se piden de a una por segundo y hasta 300 por día (el total se descuenta entre todos los syncs del día). Los juegos pendientes (o con datos más viejos) van primero, y la lista completa se arma en unos días. Si CheapShark bloquea (HTTP 429) no se reintenta ni se vuelve a consultar por 2 horas.
+
+## Cómo proyecta
+
+Modelo deliberadamente simple y auditable ([analysis.py](analysis.py)):
+
+1. Por cada oferta estacional pasada en la que el juego ya existía, toma el **descuento máximo durante la ventana del evento**.
+2. **Acierto** = ese descuento alcanzó `--min-cut`.
+3. **Probabilidad** para la próxima estacional = aciertos en las últimas `--lookback` (6) estacionales, **ponderadas por recencia** (la más reciente pesa 6, la más vieja 1).
+4. **Descuento esperado** = mediana de los últimos 3 descuentos estacionales > 0 (los juegos tienden a rebajar más con el tiempo, así que manda lo reciente).
+
+Además guarda el mínimo histórico, el mejor descuento y los días con descuento en el último año (en el CSV).
+
+## Base de datos
+
+Todo queda en DuckDB (`data/deal_radar.duckdb`), así que podés consultarlo directo:
+
+```sql
+-- duckdb data/deal_radar.duckdb
+SELECT g.title, h.ts, h.price, h.cut
+FROM price_history h JOIN games g USING (itad_id)
+WHERE g.on_wishlist ORDER BY g.title, h.ts;
+```
+
+Tablas:
+
+| Tabla | Qué guarda |
+|---|---|
+| `games`, `price_history` | wishlist de `STEAM_ID64` con el mapeo appid → id de ITAD, y los cambios de precio en Steam |
+| `members` | integrantes del grupo (SteamID64 y nombre, de `family.toml`) |
+| `member_wishlist`, `member_library` | wishlist y biblioteca de cada integrante (horas jugadas, últimas 2 semanas, último uso) |
+| `wishlist_events`, `library_log` | cada deseo agregado o quitado y una foto de la biblioteca por sync (alimentan *Evolución*) |
+| `sync_runs` | una fila por sync (fecha); de ahí salen el sync diario y las comparaciones entre fechas |
+| `app_info` | nombre, franquicia y desarrollador de cada juego |
+| `game_details` | ficha de Steam de cada juego (JSON): portada, géneros, categorías, DLC |
+| `purchase_history` | transacciones de cada integrante, importadas de `data/purchases/` |
+| `external_data` | reseñas, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
+| `dataset_catalog`, `dataset_prices` | datasets públicos: ficha de cada juego y precios diarios (US$), por fuente |
+
+## Fuentes y límites
+
+- Wishlist: `IWishlistService/GetWishlist/v1` (API pública de Steam).
+- Historial: IsThereAnyDeal API (`games/lookup/v1`, `games/history/v2`, tienda Steam = id 61). Si ITAD cambia de versión, se ajusta en `src/deal_radar/itad.py`.
+- El historial de ITAD registra **cambios** de precio; un descuento de pocas horas fuera de una estacional puede no aparecer.
+- Es una proyección estadística, no una garantía: los publishers cambian de política (y algunos, como Nintendo, casi no rebajan).
