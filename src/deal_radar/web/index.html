@@ -403,6 +403,13 @@
         <input id="search" type="search" placeholder="Buscar juego…" aria-label="Buscar juego">
         <select id="genre" aria-label="Género"><option value="">Todos los géneros</option></select>
         <select id="category" aria-label="Categoría"><option value="">Todas las categorías</option></select>
+        <select id="deck" aria-label="Steam Deck" title="Calificación oficial de Valve para Steam Deck">
+          <option value="">Steam Deck: todos</option>
+          <option value="3">Deck: verificado</option>
+          <option value="23">Deck: verificado o jugable</option>
+          <option value="1">Deck: no compatible</option>
+          <option value="0">Deck: sin calificar</option>
+        </select>
       </div>
       <div class="stack" id="family-filters" hidden>
         <select id="sort" aria-label="Orden">
@@ -896,13 +903,14 @@
 
   function renderList() {
     const query = $("search").value.trim().toLowerCase();
-    const genre = $("genre").value, category = $("category").value;
+    const genre = $("genre").value, category = $("category").value, deck = $("deck").value;
     const member = $("member").value, hideOwned = $("hide-owned").checked;
     let games = data.games.filter((g) =>
       (!filter || g.verdict === filter) &&
       g.title.toLowerCase().includes(query) &&
       (!genre || g.details?.genres.includes(genre)) &&
       (!category || g.details?.categories.includes(category)) &&
+      (!deck || (deck === "23" ? g.deck >= 2 : deck === "0" ? !g.deck : g.deck === Number(deck))) &&  // g.deck: 1 no compatible, 2 jugable, 3 verificado; sin calificar viene vacío
       (!member || g.family?.wanted_by.includes(member)) &&
       (!hideDlc || !g.dlc_of) &&
       (!hideOwned || !isCovered(g)));
@@ -2439,7 +2447,7 @@
         strip.append(el("i"));
         strip.hidden = false;
       }
-      $("search").oninput = renderList;
+      $("search").oninput = $("deck").onchange = renderList;
       fillSelect("genre", data.games.flatMap((g) => g.details?.genres ?? []));
       fillSelect("category", data.games.flatMap((g) => g.details?.categories ?? []));
       if (data.family && (data.family.members.length > 1 || data.family.has_library)) {
