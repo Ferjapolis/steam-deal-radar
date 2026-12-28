@@ -253,3 +253,33 @@ def test_sale_windows_and_calendar_check(tmp_path):
     }
     assert datasets.sale_windows(Store(tmp_path / "y.duckdb"))[1] is None
     store.close()
+
+
+def test_fetch_steamcozy_keeps_up_with_a_remote_that_moves_on(tmp_path, monkeypatch):
+    """Con el clon superficial, `git pull --ff-only` fallaba en cuanto el remoto sumaba un commit (log del 28/12/2026)."""
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        import pytest
+
+        pytest.skip("falta git")
+    origin = tmp_path / "origin"
+    origin.mkdir()
+
+    def git(*args, cwd=origin):
+        subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    (origin / "watchlist.json").write_text("1")
+    git("add", "-A"); git("commit", "-q", "-m", "uno")
+    monkeypatch.setattr(datasets, "STEAMCOZY_URL", origin.resolve().as_uri())
+    folder = tmp_path / "datasets"
+    repo = datasets.fetch_steamcozy(folder)
+    assert (repo / "watchlist.json").read_text() == "1"
+    for n in ("2", "3"):  # el remoto avanza dos veces: cada actualización tiene que seguirlo
+        (origin / "watchlist.json").write_text(n)
+        git("commit", "-q", "-am", f"corrida {n}")
+        datasets.fetch_steamcozy(folder)
+        assert (repo / "watchlist.json").read_text() == n
+        assert datasets._git_head(repo) == subprocess.run(["git", "-C", str(origin), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()

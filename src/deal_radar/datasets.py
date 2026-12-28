@@ -11,7 +11,7 @@ DATASETS USADOS Y DÓNDE BAJARLOS
       (DOI 10.17632/ycy3sy3vj2.1; a mano desde el navegador, bloquea las descargas automáticas):
       https://data.mendeley.com/datasets/ycy3sy3vj2/1
       Archivos que se usan: PriceHistory.zip y, opcional, applicationInformation.csv.
-    - SteamCozy (automático, `datasets fetch` hace `git clone` y después `git pull`; MIT):
+    - SteamCozy (automático, `datasets fetch` hace `git clone` y después `git fetch` + `reset`; MIT):
       https://github.com/scos-lab/steamcozy-prices
     Cada dataset es de terceros y tiene su licencia: se consulta en la página de origen.
 
@@ -108,15 +108,20 @@ STEAMCOZY_URL = "https://github.com/scos-lab/steamcozy-prices.git"
 
 
 def fetch_steamcozy(folder: Path) -> Path:
-    """Clona (o actualiza con `git pull`) el repo de SteamCozy: un CSV por corrida, dos por día. Necesita git."""
+    """Clona (o actualiza con `git fetch` + `reset`) el repo de SteamCozy: un CSV por corrida, dos por día. Necesita git."""
     target = folder / "steamcozy-prices"
     if (target / ".git").exists():
-        cmd = ["git", "-C", str(target), "pull", "--ff-only", "-q", "--depth", "1"]
+        # El clon es superficial (depth 1): un `pull --ff-only` falla con «Not possible to fast-forward» apenas el
+        # remoto avanza, porque el commit local ya no es ancestro del nuevo. Es una copia de solo lectura (nunca se
+        # commitea ahí), así que se trae la punta y se la deja igual que el remoto.
+        cmds = [["git", "-C", str(target), "fetch", "-q", "--depth", "1", "origin"],
+                ["git", "-C", str(target), "reset", "-q", "--hard", "FETCH_HEAD"]]
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
-        cmd = ["git", "clone", "-q", "--depth", "1", STEAMCOZY_URL, str(target)]
+        cmds = [["git", "clone", "-q", "--depth", "1", STEAMCOZY_URL, str(target)]]
     try:
-        subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=1800)
+        for cmd in cmds:
+            subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=1800)
     except FileNotFoundError as exc:
         raise RuntimeError("Falta git en el PATH") from exc
     except subprocess.CalledProcessError as exc:
@@ -215,7 +220,7 @@ def refresh_catalog(store: Store, folder: Path, *, max_age_days: int = CATALOG_M
 
 
 def refresh_steamcozy(store: Store, folder: Path) -> str | None:
-    """Parte del sync diario: actualiza el clon de SteamCozy con `git pull` y, si trajo corridas nuevas (o nunca se
+    """Parte del sync diario: actualiza el clon de SteamCozy (`git fetch` y `reset --hard`) y, si trajo corridas nuevas (o nunca se
     importó), vuelve a importarlo. No clona por su cuenta (son ~1,7 GB: la primera vez se baja con `datasets fetch`)
     y nunca hace fallar el sync: devuelve un texto de lo que pasó, o None si la fuente no está."""
     repo = folder / "steamcozy-prices"
