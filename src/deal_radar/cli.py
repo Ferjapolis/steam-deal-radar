@@ -1162,9 +1162,47 @@ def cmd_invested(settings: Settings, args: argparse.Namespace) -> int:
 
 
 def cmd_calendar(settings: Settings, args: argparse.Namespace) -> int:
+    if args.verify:
+        return _verify_calendar(settings)
     events = upcoming(load_calendar(settings.calendar_path), date.today(), kind="seasonal")
     render_calendar(events, console=console)
     return 0
+
+
+def _verify_calendar(settings: Settings) -> int:
+    """Compara las estacionales del calendario con las rebajas reales que se ven en los precios de SteamCozy."""
+    from rich.table import Table
+
+    from . import datasets as ds
+
+    if not _has_data(settings):
+        return 1
+    store = Store(settings.db_path)
+    try:
+        windows, span = ds.sale_windows(store)
+    finally:
+        store.close()
+    if span is None:
+        console.print("[yellow]No hay precios de SteamCozy importados: corré `deal-radar datasets fetch` y `datasets import`.[/]")
+        return 1
+    events = [e for e in load_calendar(settings.calendar_path) if e.kind == "seasonal"]
+    table = Table(title=f"Calendario contra SteamCozy ({span[0]:%d/%m/%Y} al {span[1]:%d/%m/%Y})")
+    for column in ("Oferta", "Calendario", "Estado", "Detalle"):
+        table.add_column(column)
+    colors = {"ok": "green", "en curso": "cyan", "difiere": "red", "sin detectar": "red", "sin datos": "dim"}
+    bad = 0
+    for event, state, detail in ds.check_calendar(events, windows, span):
+        if state == "sin datos" and (event.end < span[0] or event.start > span[1]):
+            continue  # fuera del período: no aporta nada mostrarlas todas
+        bad += state in ("difiere", "sin detectar")
+        table.add_row(event.name, f"{event.start:%d/%m} al {event.end:%d/%m/%Y}", f"[{colors[state]}]{state}[/]", detail)
+    console.print(table)
+    known = [(e.start, e.end) for e in events]
+    extra = [w for w in windows if not any(w[0] <= end + timedelta(days=4) and w[1] >= start - timedelta(days=4) for start, end in known)]
+    for w in extra:
+        console.print(f"[yellow]Rebaja detectada sin estar en el calendario: {w[0]:%d/%m/%Y} al {w[1]:%d/%m/%Y} ({w[2]:.0f} % de los juegos con descuento).[/]")
+    console.print("[dim]Se considera rebaja estacional un día con más del 40 % de los juegos con descuento (fuera de ellas son 8-25 %). Black Friday no llega: sube a ~25 %.[/]")
+    return 1 if bad or extra else 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1240,6 +1278,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_inv.set_defaults(func=cmd_invested)
 
     p_cal = sub.add_parser("calendar", help="próximas ofertas estacionales")
+    p_cal.add_argument("--verify", action="store_true", help="compara el calendario con las rebajas reales que se ven en SteamCozy")
     p_cal.set_defaults(func=cmd_calendar)
     return parser
 

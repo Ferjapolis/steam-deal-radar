@@ -43,7 +43,7 @@ import tempfile
 import time
 import zipfile
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import httpx
@@ -130,6 +130,67 @@ def _git_head(repo: Path) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() or None
+
+
+# --- Verificar el calendario de rebajas con los precios de SteamCozy ----------------------------------------------
+# En una rebaja estacional casi todo el catálogo baja a la vez: con ~32.000 juegos, fuera de las rebajas rondan el
+# 8-25 % con descuento y durante una estacional pasa del 80 %. Los días por encima del umbral son la ventana real.
+# `day` es el más bajo de las dos corridas (06:17 y 18:17 UTC): una rebaja que arranca a las 17:00 UTC se ve ese
+# mismo día y una que termina a las 17:00 UTC también, así que las fechas salen inclusivas como las del calendario.
+SALE_SHARE_MIN = 40.0  # % de juegos con descuento para considerar que ese día hay una rebaja estacional
+
+
+def sale_windows(store: Store, *, min_share: float = SALE_SHARE_MIN) -> tuple[list[tuple[date, date, float, float]], tuple[date, date] | None]:
+    """Ventanas de rebaja detectadas en SteamCozy: [(desde, hasta, % medio de juegos con descuento, descuento mediano)]
+    y el rango de días con datos (None si no hay)."""
+    rows = store.con.execute(
+        """
+        SELECT day, avg((discount_pct > 0)::INT) * 100, median(discount_pct) FILTER (WHERE discount_pct > 0)
+        FROM dataset_prices WHERE source = 'steamcozy-prices' AND initial > 0 GROUP BY day ORDER BY day
+        """
+    ).fetchall()
+    if not rows:
+        return [], None
+    windows: list[list] = []
+    for day, share, cut in rows:
+        if share < min_share:
+            continue
+        if windows and (day - windows[-1][1]).days == 1:
+            windows[-1][1] = day
+            windows[-1][2].append(share)
+            windows[-1][3].append(cut or 0)
+        else:
+            windows.append([day, day, [share], [cut or 0]])
+    out = [(w[0], w[1], sum(w[2]) / len(w[2]), sum(w[3]) / len(w[3])) for w in windows]
+    return out, (rows[0][0], rows[-1][0])
+
+
+def check_calendar(events: list, windows: list[tuple[date, date, float, float]], span: tuple[date, date] | None) -> list[tuple[object, str, str]]:
+    """Compara cada estacional del calendario con lo detectado: [(evento, estado, detalle)]. Estados: ok, difiere,
+    en curso, sin detectar, sin datos (la rebaja cae fuera del período que cubre SteamCozy)."""
+    out = []
+    for e in events:
+        if span is None or e.end < span[0] or e.start > span[1]:
+            out.append((e, "sin datos", "fuera del período que cubre SteamCozy"))
+            continue
+        near = [w for w in windows if w[0] <= e.end + timedelta(days=4) and w[1] >= e.start - timedelta(days=4)]
+        if not near:
+            if e.start < span[0] or e.end > span[1]:
+                out.append((e, "sin datos", "solo una parte cae dentro del período de SteamCozy"))
+            else:
+                out.append((e, "sin detectar", "no hay un salto de descuentos en esas fechas"))
+            continue
+        w = near[0]
+        d_start, d_end = (w[0] - e.start).days, (w[1] - e.end).days
+        ongoing = w[1] == span[1] and e.end > span[1]
+        if ongoing:
+            detail = f"arrancó el {w[0]:%d/%m} ({'coincide' if d_start == 0 else f'{d_start:+d} días'}); el fin ({e.end:%d/%m}) se verá cuando termine"
+            out.append((e, "en curso" if d_start == 0 else "difiere", detail))
+        elif d_start == 0 and d_end == 0:
+            out.append((e, "ok", f"{w[0]:%d/%m} al {w[1]:%d/%m}, {w[2]:.0f} % de los juegos con descuento (mediana {w[3]:.0f} %)"))
+        else:
+            out.append((e, "difiere", f"detectada del {w[0]:%d/%m} al {w[1]:%d/%m} (inicio {d_start:+d} días, fin {d_end:+d})"))
+    return out
 
 
 CATALOG_MAX_AGE_DAYS = 30

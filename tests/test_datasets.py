@@ -217,3 +217,39 @@ def test_refresh_catalog_only_when_the_file_is_a_month_old(tmp_path, monkeypatch
     monkeypatch.setattr(datasets, "fetch_hf", boom)
     assert "no pude actualizarlo (sin red)" in datasets.refresh_catalog(store, folder)  # no rompe el sync
     store.close()
+
+
+def test_sale_windows_and_calendar_check(tmp_path):
+    from datetime import date, timedelta
+
+    from deal_radar.models import SaleEvent
+
+    store = Store(tmp_path / "x.duckdb")
+    first = date(2026, 10, 1)
+    rows = []
+    for i in range(30):  # 30 días, 10 juegos; del 3 al 5 y desde el 28 (en curso al terminar los datos) casi todo con descuento
+        day = first + timedelta(days=i)
+        on_sale = i in (2, 3, 4) or i >= 27
+        for appid in range(1, 11):
+            rows.append((appid, "steamcozy-prices", day, 20.0, 10.0 if on_sale else 20.0, 50 if on_sale else 0))
+    store.con.executemany("INSERT INTO dataset_prices VALUES (?, ?, ?, ?, ?, ?)", rows)
+    windows, span = datasets.sale_windows(store)
+    assert span == (date(2026, 10, 1), date(2026, 10, 30))
+    assert [(w[0].isoformat(), w[1].isoformat()) for w in windows] == [("2026-10-03", "2026-10-05"), ("2026-10-28", "2026-10-30")]
+    assert windows[0][2] == 100.0 and windows[0][3] == 50.0  # % con descuento y descuento mediano
+
+    def event(start, end):
+        return SaleEvent("Sale", "seasonal", date.fromisoformat(start), date.fromisoformat(end), "confirmed")
+
+    result = {(e.start.isoformat(), e.end.isoformat()): state for e, state, _ in datasets.check_calendar(
+        [event("2026-10-03", "2026-10-05"), event("2026-10-04", "2026-10-08"), event("2026-10-15", "2026-10-18"),
+         event("2026-10-28", "2026-11-04"), event("2026-06-25", "2026-07-09")], windows, span)}
+    assert result == {
+        ("2026-10-03", "2026-10-05"): "ok",
+        ("2026-10-04", "2026-10-08"): "difiere",  # la real fue del 3 al 5
+        ("2026-10-15", "2026-10-18"): "sin detectar",  # hay datos y no hubo salto
+        ("2026-10-28", "2026-11-04"): "en curso",  # arrancó bien; falta ver el fin
+        ("2026-06-25", "2026-07-09"): "sin datos",  # antes de que empiece SteamCozy
+    }
+    assert datasets.sale_windows(Store(tmp_path / "y.duckdb"))[1] is None
+    store.close()
