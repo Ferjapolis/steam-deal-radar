@@ -126,8 +126,9 @@
   @keyframes jackpot { 50% { fill: #ffd23f; } }
   @media (max-width: 560px) { .hero-badges { display: none; } }
   @media (prefers-reduced-motion: reduce) { .hero-badges.win .tri { animation: none; } }
-  .kicker { font: 700 .72rem/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; margin: 0 0 14px; padding-left: 10px; border-left: 3px solid var(--ink); max-width: 46ch; }
-  .hero h1 { font-size: clamp(2.6rem, 6.4vw, 5rem); line-height: .93; margin: 0; max-width: 12ch; }
+  .kicker { font: 700 .72rem/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; margin: 0 0 14px; padding-left: 10px; border-left: 3px solid var(--ink); }
+  @media (min-width: 700px) { .kicker { white-space: nowrap; } }
+  .hero h1 { font-size: clamp(2rem, 6.4vw, 5rem); line-height: .93; margin: 0; white-space: nowrap; }
   .dot-pink { color: var(--pink); }
   .lead { font: 400 .95rem/1.5 var(--body); color: var(--text); max-width: 60ch; margin: 18px 0 0; }
   .strip { display: flex; gap: .55em; align-items: center; white-space: nowrap; overflow: hidden; background: var(--cyan); color: var(--ink); border-bottom: 2px solid var(--ink);
@@ -256,6 +257,11 @@
   pre.log { background: var(--navy); color: #d9dcea; font: 400 .76rem/1.5 var(--mono); padding: 10px 12px; margin: 8px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; border: 2px solid var(--ink); }
   .stat { font: 500 .85rem var(--mono); margin: 4px 0; }
   .stat b { font-weight: 700; }
+  .settings-grid { display: grid; grid-template-columns: 60fr 40fr; gap: 14px; align-items: start; }
+  .settings-grid .col { display: grid; gap: 14px; min-width: 0; align-content: start; }
+  .settings-grid td.actions { white-space: nowrap; text-align: right; }
+  .settings-grid td.actions button { margin-left: 6px; }
+  @media (max-width: 900px) { .settings-grid { grid-template-columns: 1fr; } }
   .cards2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 520px), 1fr)); gap: 14px; align-items: start; }
   /* ===== tres columnas 20 / 50 / 30: filtros, tarjetas de tamaño fijo y detalle ===== */
   .split { display: grid; grid-template-columns: 20fr 50fr 30fr; gap: 18px; align-items: start; }
@@ -381,7 +387,7 @@
   </div>
   <div class="inner">
     <p class="kicker">Radar de ofertas · wishlists y bibliotecas del grupo familiar</p>
-    <h1>Steam Deal<br>Radar<span class="dot-pink">.</span></h1>
+    <h1>Steam Deal Radar<span class="dot-pink">.</span></h1>
     <p class="lead" id="meta">Cargando…</p>
   </div>
 </header>
@@ -2159,7 +2165,7 @@
     if (token) headers["X-Admin-Token"] = token;
     const response = await fetch(path, { cache: "no-store", ...options, headers });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw Object.assign(new Error(body.error || `Error ${response.status}`), { status: response.status });
+    if (!response.ok) throw Object.assign(new Error(body.error || `Error ${response.status}`), { status: response.status, canForce: Boolean(body.can_force) });
     return body;
   }
   const when = (iso) => (iso ? new Date(iso).toLocaleString("es-AR", { dateStyle: "short", timeStyle: "short" }) : "—");
@@ -2177,7 +2183,7 @@
     let st;
     try { st = await api("/api/status"); }
     catch { body.replaceChildren(el("p", "Esta sección necesita el servidor de la web: abrí la página con uv run deal-radar web.", "muted")); return; }
-    const cards = [];
+    const left = [], right = [];  // columnas 60 / 40: integrantes y ajustes a la izquierda; claves y sync a la derecha
 
     // sincronización
     const status = el("p", "", "stat"), button = el("button", "Correr sync ahora", "primary"), log = el("pre", "", "log"), syncMsg = el("p", "", "msg");
@@ -2201,12 +2207,12 @@
     const autoRow = el("div", "", "form");
     autoRow.append(field("Sync automático una vez al día", auto), field("a las", time), saveAuto);
     const note = el("p", `Corre solo mientras esta web esté abierta, y no repite si ya hubo un sync correcto ese día${st.auto.next ? ` (próximo: ${when(st.auto.next)})` : ""}. Para que corra aunque la web esté cerrada, usá la tarea programada de Windows (scripts/README.md).`, "muted");
-    cards.push(card("Sincronización", status, button, syncMsg, log, el("h4", "Automático"), autoRow, autoMsg, note));
+    right.push(card("Sincronización", status, button, syncMsg, log, el("h4", "Automático"), autoRow, autoMsg, note));
     refreshSync(st);
 
     // integrantes
     const rows = el("table", "", "t"), head = el("tr");
-    head.append(...["Integrante", "Perfil", ""].map((h) => el("th", h)));
+    head.append(...["Integrante", "Perfil", "Última compra", ""].map((h) => el("th", h)));
     rows.append(head);
     for (const m of st.members) {
       const tr = el("tr"), del = el("button", "Quitar", "small");
@@ -2214,8 +2220,40 @@
         if (!confirm(`¿Quitar a ${m.name} del grupo? Sus datos se borran de la base en el próximo sync.`)) return;
         if (await guard(memberMsg, () => api(`/api/members/${encodeURIComponent(m.name)}`, { method: "DELETE", body: "{}" }))) buildSettings();
       };
-      const cell = el("td"); cell.append(del);
-      tr.append(el("td", m.name), el("td", `…${m.id_tail}`), cell);
+      // cargar el historial de compras de esa persona: la página guardada de Steam (.html) o una planilla (.xlsx)
+      const pick = Object.assign(el("input"), { type: "file", accept: ".html,.htm,.xlsx,.xlsm", hidden: true });
+      const up = el("button", "Cargar historial", "small");
+      up.onclick = () => pick.click();
+      pick.onchange = async () => {
+        const file = pick.files[0];
+        pick.value = "";
+        if (!file) return;
+        if (file.size > 20e6) { say(memberMsg, "El archivo pesa más de 20 MB.", "bad"); return; }
+        const data = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
+          reader.onerror = reject;
+          reader.readAsDataURL(file);
+        });
+        const send = (force) => api(`/api/members/${encodeURIComponent(m.name)}/purchases`, { method: "POST", body: JSON.stringify({ filename: file.name, data, force }) });
+        up.disabled = true;
+        say(memberMsg, `Cargando ${file.name}…`);
+        try {
+          let res;
+          try { res = await send(false); }
+          catch (error) {
+            if (error.status === 409 && error.canForce && confirm(`${error.message}\n\n¿Reemplazar igual?`)) res = await send(true);
+            else throw error;
+          }
+          await buildSettings();
+          say($("settings-body").querySelector(".member-msg"), `${m.name}: ${res.count} transacciones cargadas. Recargá la página para ver la pestaña Compras.`, "ok");
+        } catch (error) { say(memberMsg, error.message, "bad"); up.disabled = false; }
+      };
+      const last = el("td");
+      if (m.last_purchase) { last.append(fmtDate(m.last_purchase.date)); if (m.last_purchase.title) last.append(el("div", m.last_purchase.title, "muted")); last.title = `${m.last_purchase.count} transacciones cargadas`; }
+      else last.append(el("span", "Sin historial", "muted"));
+      const cell = el("td", "", "actions"); cell.append(up, pick, del);
+      tr.append(el("td", m.name), el("td", `…${m.id_tail}`), last, cell);
       rows.append(tr);
     }
     const memberMsg = el("p", "", "msg");
@@ -2257,7 +2295,7 @@
       if (ok) { nameIn.value = profileIn.value = ""; await buildSettings(); say($("settings-body").querySelector(".member-msg"), "Agregado. Corré un sync para traer su wishlist y su biblioteca.", "ok"); }
     };
     memberMsg.classList.add("member-msg");
-    cards.push(card("Integrantes", scrollable(rows), el("h4", "Agregar"), addForm, preview, memberMsg,
+    left.push(card("Integrantes", scrollable(rows), el("h4", "Agregar"), addForm, preview, memberMsg,
       el("p", "Pegá el link de su perfil de Steam (steamcommunity.com/id/…), el alias o el SteamID64 y tocá Buscar: se resuelve con steamid.io y se comprueba que su wishlist y su biblioteca se puedan leer (\"Detalles del juego\" en Público).", "muted")));
 
     // ajustes generales
@@ -2279,13 +2317,7 @@
     const fxHelp = data.fx
       ? "Steam cobra en dólares; lo que pagás en pesos depende del medio de pago (billetera con dólar MEP, o tarjeta con el recargo de percepciones). Elegí el que te represente. Cotización de DolarApi.com, se renueva cada 6 horas."
       : "Todavía no hay cotización guardada (hace falta conexión con DolarApi.com). Volvé a abrir la web o corré un sync.";
-    const buyIn = Object.assign(el("input"), { type: "text", placeholder: "C:\\Users\\vos\\Downloads\\historial-steam.html", value: st.settings.purchases_path ?? "" });
-    const buyMsg = el("p", "", "msg"), saveBuy = el("button", "Guardar", "primary");
-    saveBuy.onclick = () => guard(buyMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ purchases_path: buyIn.value }) }), "Guardado: el resumen se armó de nuevo. Recargá la página para ver la pestaña Compras.");
-    const buyRow = el("div", "", "form");
-    buyRow.append(field("Historial de compras (ruta del HTML)", buyIn), saveBuy);
-    cards.push(card("Ajustes", cutRow, cutMsg, fxRow, fxMsg, el("p", fxHelp, "muted"), buyRow, buyMsg,
-      el("p", "El archivo se lee en esta PC cada vez que se arma el resumen y no se copia: a la web solo llegan totales por mes, por juego y por moneda. Dejalo vacío para ocultar la pestaña.", "muted"),
+    left.push(card("Ajustes", cutRow, cutMsg, fxRow, fxMsg, el("p", fxHelp, "muted"),
       el("p", `País de los precios: ${st.settings.country} · fuente de precios: ${st.source === "ITAD" ? "IsThereAnyDeal" : "tienda de Steam"}.`, "muted")));
 
     // claves (solo escritura)
@@ -2305,7 +2337,7 @@
       row.append(el("span", `${label}: ${st.keys[name] ? "cargada" : "vacía"}`, `chip ${st.keys[name] ? "owned" : ""}`), input, save, ...(st.keys[name] ? [clear] : []));
       keyRows.push(row, msg, el("p", help, "muted"));
     }
-    cards.push(card("Claves de API", ...keyRows, el("p", "Se guardan en el archivo .env de esta máquina y nunca se vuelven a mostrar.", "muted")));
+    right.unshift(card("Claves de API", ...keyRows, el("p", "Se guardan en el archivo .env de esta máquina y nunca se vuelven a mostrar.", "muted")));
 
     // código de administrador (solo con --lan)
     if (st.needs_token) {
@@ -2313,11 +2345,13 @@
       const useIt = el("button", "Usar código", "primary"), msg = el("p", "", "msg");
       useIt.onclick = () => { sessionStorage.setItem("admin", token.value.trim()); say(msg, "Listo. Probá de nuevo la acción.", "ok"); };
       const row = el("div", "", "form"); row.append(token, useIt);
-      cards.push(card("Código de administrador", row, msg, el("p", "Si abriste la web con --lan, desde otro dispositivo los cambios piden el código que se imprime en la consola. Desde la misma PC no hace falta.", "muted")));
+      right.push(card("Código de administrador", row, msg, el("p", "Si abriste la web con --lan, desde otro dispositivo los cambios piden el código que se imprime en la consola. Desde la misma PC no hace falta.", "muted")));
     }
 
-    const grid = el("div", "", "cards2");
-    grid.append(...cards);
+    const grid = el("div", "", "settings-grid"), leftCol = el("div", "", "col"), rightCol = el("div", "", "col");
+    leftCol.append(...left);
+    rightCol.append(...right);
+    grid.append(leftCol, rightCol);
     body.replaceChildren(grid, ...(st.rebuild_error ? [el("p", st.rebuild_error, "msg bad")] : []));
 
     async function poll() {

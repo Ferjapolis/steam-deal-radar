@@ -8,6 +8,7 @@ Las claves de API se guardan en `.env` y nunca se devuelven: la web solo sabe si
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -15,6 +16,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import webbrowser
 from collections import deque
@@ -27,9 +29,12 @@ from urllib.parse import unquote, urlparse
 import httpx
 
 from .config import Member, Settings
+from .db import Store
 from .fx import DEFAULT_KIND, KINDS, NONE
 from .http import make_client
 from .profiles import check_profile, find_profile
+from .purchases import read_history
+from .purchases_import import IncompleteHistory, clean, purchases_dir, to_doc, write_doc
 
 KEY_NAMES = ("STEAM_API_KEY", "ITAD_API_KEY", "GGDEALS_API_KEY")
 LOG_LINES = 400
@@ -163,6 +168,7 @@ class WebApp:
         self.log: deque[str] = deque(maxlen=LOG_LINES)
         self.rebuild_pending = False
         self.rebuild_error: str | None = None
+        self._last_purchase: dict[str, tuple[int, dict | None]] = {}
         self.stop = threading.Event()
         settings = self.settings()
         self.dir = settings.db_path.parent
@@ -323,7 +329,7 @@ class WebApp:
             "auto": {"enabled": ws["auto_enabled"], "time": ws["auto_time"], "next": nxt.isoformat(timespec="minutes") if nxt else None},
             "settings": {"min_cut": self.min_cut(), "country": settings.country, "fx_kind": self.fx_kind(), "purchases_path": self.purchases_path()},
             "keys": {name: bool(os.environ.get(name)) for name in KEY_NAMES},
-            "members": [{"name": m.name, "id_tail": m.steamid[-4:]} for m in self.members()],
+            "members": [{"name": m.name, "id_tail": m.steamid[-4:], "last_purchase": self.last_purchase(m.steamid)} for m in self.members()],
             "needs_token": self.lan,
             "rebuild_error": self.rebuild_error,
             "source": "ITAD" if settings.itad_api_key else "Steam",
@@ -343,6 +349,64 @@ class WebApp:
         new = Member(name, steamid)
         write_members(settings.family_path, [*members, new])
         return new
+
+    def last_purchase(self, steamid: str) -> dict | None:
+        """La transacción más reciente del historial cargado de un integrante (de data/purchases/<id>.json)."""
+        path = purchases_dir(self.db_path) / f"{steamid}.json"
+        try:
+            stamp = path.stat().st_mtime_ns
+            cached = self._last_purchase.get(steamid)
+            if cached and cached[0] == stamp:
+                return cached[1]
+            rows = json.loads(path.read_text(encoding="utf-8")).get("transactions") or []
+        except (OSError, ValueError, AttributeError):
+            return None
+        dated = [r for r in rows if isinstance(r, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(r.get("date", "")))]
+        last = max(dated, key=lambda r: r["date"], default=None)
+        items = (last or {}).get("items") or []
+        found = {"date": last["date"], "title": (items[0] if items else "") + (" y más" if len(items) > 1 else ""), "count": len(rows)} if last else None
+        self._last_purchase[steamid] = (stamp, found)
+        return found
+
+    def upload_purchases(self, name: str, filename: str, content_b64: str, force: bool = False) -> dict:
+        """Importa un historial de compras (HTML de Steam o planilla .xlsx) a un integrante y lo carga a la base."""
+        member = next((m for m in self.members() if m.name == name), None)
+        if member is None:
+            raise KeyError(name)
+        suffix = Path(filename or "").suffix.lower()
+        if suffix not in (".html", ".htm", ".xlsx", ".xlsm"):
+            raise ValueError("Subí la página guardada del historial de Steam (.html) o una planilla (.xlsx).")
+        try:
+            raw = base64.b64decode(content_b64, validate=True)
+        except ValueError:
+            raise ValueError("No pude leer el archivo.") from None
+        if not raw:
+            raise ValueError("El archivo está vacío.")
+        with self.lock:
+            if self.job["running"]:
+                raise ValueError("Hay un sync en curso; esperá a que termine para cargar el historial.")
+        with tempfile.TemporaryDirectory() as tmp:  # el archivo original no se guarda: tiene datos de pago
+            path = Path(tmp) / f"historial{suffix}"
+            path.write_bytes(raw)
+            try:
+                transactions, _ = read_history(path)
+            except Exception:  # el parser de HTML/planilla no promete qué excepciones tira
+                raise ValueError("No pude leer el archivo: ¿es el historial de compras de Steam o una planilla con sus columnas?") from None
+        if not transactions:
+            raise ValueError("No reconocí ninguna transacción. Tiene que ser la página completa del historial de compras de Steam o una planilla con sus columnas.")
+        transactions = [clean(t) for t in transactions]
+        doc = to_doc(transactions, member.name, member.steamid)
+        out, before = write_doc(purchases_dir(self.db_path), member.steamid, doc, force=force)  # IncompleteHistory sube al handler
+        try:
+            store = Store(self.db_path)
+            try:
+                store.replace_purchases(member.steamid, transactions)
+            finally:
+                store.close()
+        except Exception:
+            raise ValueError("Guardé el archivo pero no pude cargarlo a la base (¿hay otro proceso usándola?). Corré un sync para cargarlo.") from None
+        self.rebuild()
+        return {"count": len(transactions), "before": before, "last": self.last_purchase(member.steamid)}
 
     def lookup_member(self, profile: str) -> dict:
         """Busca un perfil y comprueba qué se puede leer de él, sin agregarlo todavía."""
@@ -457,7 +521,8 @@ def make_handler(app: WebApp, directory: Path):
             if not self._host_ok():
                 return self._json(403, {"error": "Host no permitido."})
             length = int(self.headers.get("Content-Length") or 0)
-            if length > 16_384:
+            upload = method == "POST" and path.startswith("/api/members/") and path.endswith("/purchases")
+            if length > (30_000_000 if upload else 16_384):  # el historial va en base64 dentro del JSON
                 self.close_connection = True
                 return self._json(413, {"error": "Pedido demasiado grande."})
             self._raw = self.rfile.read(length)  # se lee siempre: responder sin leerlo corta la conexión del cliente
@@ -479,6 +544,12 @@ def make_handler(app: WebApp, directory: Path):
             if method != "POST":
                 return 404, {"error": "No existe."}
             body = self._body()
+            if path.startswith("/api/members/") and path.endswith("/purchases"):
+                name = unquote(path.removeprefix("/api/members/").removesuffix("/purchases"))
+                try:
+                    return 200, app.upload_purchases(name, str(body.get("filename", "")), str(body.get("data", "")), bool(body.get("force")))
+                except IncompleteHistory as exc:
+                    return 409, {"error": f"El archivo tiene {exc.new} transacciones y lo guardado {exc.old}: seguro está incompleto (¿faltó «Cargar más transacciones»?).", "can_force": True}
             if path == "/api/sync":
                 started = app.start_sync("manual")
                 return (202, {"started": True}) if started else (409, {"error": "Ya hay un sync en curso."})

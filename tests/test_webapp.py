@@ -153,7 +153,7 @@ def test_status_never_exposes_secrets_and_serves_the_page(server, monkeypatch):
     assert code == 200
     assert body["keys"] == {"STEAM_API_KEY": True, "ITAD_API_KEY": False, "GGDEALS_API_KEY": False}
     assert "TOPSECRET" not in json.dumps(body)
-    assert body["members"] == [{"name": "Fer", "id_tail": ID[-4:]}] and ID not in json.dumps(body)
+    assert body["members"] == [{"name": "Fer", "id_tail": ID[-4:], "last_purchase": None}] and ID not in json.dumps(body)
     assert body["auto"]["enabled"] is True and body["auto"]["time"] == "16:00"
     assert call(port, "GET", "/")[1] == b"<h1>hola</h1>"
     assert call(port, "GET", "/api/status", headers={"Host": "evil.example"})[0] == 403  # DNS rebinding
@@ -226,6 +226,48 @@ def test_lookup_member_checks_the_profile_before_adding(server, monkeypatch):
     assert ID2 not in json.dumps(body)  # el SteamID64 completo no sale del servidor
     assert "Niko" not in (tmp / "family.toml").read_text(encoding="utf-8")  # buscar no agrega nada
     assert call(port, "POST", "/api/members/lookup", {"profile": "###"})[0] == 400
+
+
+def test_upload_purchases_loads_history_and_reports_the_last_purchase(server, monkeypatch):
+    import base64
+    from datetime import date
+
+    from deal_radar.db import Store
+    from deal_radar.purchases import Transaction
+
+    app, port, built, tmp = server()
+
+    def tx(day, item, total=5.0):
+        return Transaction(day, day.isoformat(), (item,), "purchase", "Compra", total, "USD", "cartera")
+
+    rows = [tx(date(2025, 1, 1), "Juego Uno"), tx(date(2026, 3, 5), "Juego Dos"), tx(date(2025, 6, 1), "Juego Tres")]
+    monkeypatch.setattr(webapp, "read_history", lambda path: (list(rows), None))
+    path = "/api/members/Fer/purchases"
+    html = base64.b64encode(b"<html>historial</html>").decode()
+
+    assert call(port, "GET", "/api/status")[1]["members"][0]["last_purchase"] is None
+    code, body = call(port, "POST", path, {"filename": "historial.html", "data": html})
+    assert code == 200 and body["count"] == 3 and body["last"]["date"] == "2026-03-05"
+    assert body["last"]["title"] == "Juego Dos" and body["last"]["count"] == 3
+    assert built  # armó el resumen de nuevo
+    assert call(port, "GET", "/api/status")[1]["members"][0]["last_purchase"]["date"] == "2026-03-05"
+    store = Store(app.db_path)
+    try:
+        assert len(store.purchases(ID)) == 3
+    finally:
+        store.close()
+    assert not list(tmp.rglob("historial.*"))  # el archivo subido no se guarda
+
+    rows[:] = rows[:1]  # un export a medias no pisa lo guardado sin confirmar
+    code, body = call(port, "POST", path, {"filename": "historial.html", "data": html})
+    assert code == 409 and body["can_force"] is True
+    assert call(port, "POST", path, {"filename": "historial.html", "data": html, "force": True})[0] == 200
+
+    assert call(port, "POST", path, {"filename": "historial.pdf", "data": html})[0] == 400  # solo html o xlsx
+    assert call(port, "POST", path, {"filename": "h.html", "data": "###"})[0] == 400
+    assert call(port, "POST", "/api/members/Nadie/purchases", {"filename": "h.html", "data": html})[0] == 404
+    monkeypatch.setattr(webapp, "read_history", lambda path: ([], None))
+    assert call(port, "POST", path, {"filename": "h.html", "data": html})[0] == 400  # no reconoció nada
 
 
 def test_keys_are_write_only_and_validated(server):

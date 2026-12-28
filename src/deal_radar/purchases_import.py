@@ -181,6 +181,17 @@ def purchases_dir(db_path: Path) -> Path:
     return db_path.parent / "purchases"
 
 
+class IncompleteHistory(ValueError):
+    """El archivo nuevo tiene menos transacciones que el guardado: seguro es un export a medias."""
+
+    def __init__(self, new: int, old: int) -> None:
+        self.new, self.old = new, old
+        super().__init__(
+            f"El archivo nuevo tiene {new} transacciones y el guardado {old}: "
+            "seguro está incompleto (¿faltó «Cargar más transacciones»?). Usá --force para reemplazarlo igual."
+        )
+
+
 def write_doc(directory: Path, steamid: str, doc: dict, *, force: bool = False) -> tuple[Path, int | None]:
     """Guarda el JSON. Si ya había uno con más transacciones se frena (un export a medias, sin «Cargar más
     transacciones», borraría historia); `force` lo reemplaza igual. Devuelve (ruta, cantidad anterior)."""
@@ -196,10 +207,7 @@ def write_doc(directory: Path, steamid: str, doc: dict, *, force: bool = False) 
         except (ValueError, AttributeError):
             before = None
         if before is not None and len(doc["transactions"]) < before and not force:
-            raise ValueError(
-                f"El archivo nuevo tiene {len(doc['transactions'])} transacciones y el guardado {before}: "
-                "seguro está incompleto (¿faltó «Cargar más transacciones»?). Usá --force para reemplazarlo igual."
-            )
+            raise IncompleteHistory(len(doc["transactions"]), before)
         path.with_suffix(".json.bak").write_bytes(path.read_bytes())
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(doc, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
