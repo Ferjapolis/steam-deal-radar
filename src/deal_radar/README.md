@@ -71,7 +71,7 @@ La lista son los juegos en COMPRAR que nadie del grupo tiene ya cubiertos por Pr
 
 `build_backlog` (en `recommend.py`) arma, por integrante, lo que ya tiene en la biblioteca y conviene jugar antes de comprar otra cosa: los juegos **sin tocar** (menos de 1 h) y los de historia **a medio terminar** (en pausa o sin terminar, con menos de la mitad de lo estimado; sale de [Avance e interés](#avance-e-interés)). Se ordenan con la mezcla de afinidad y popularidad (cada una en desvíos sobre su propia biblioteca), que fue la que mejor separó lo jugado de lo no jugado en la validación. Cada fila trae la afinidad contra el mejor de la pila, por qué (juegos y etiquetas), reseñas y el precio de lista del catálogo; el encabezado suma cuántos juegos hay sin tocar y su valor a precio de lista. Solo cuenta lo que Steam registra: lo jugado fuera de Steam figura como sin tocar.
 
-### Validación (`deal-radar validate`)
+### Validación (`deal-radar validate`, y la tarjeta «¿Los perfiles aciertan?» de la web)
 
 `backtest.py` prueba el modelo contra lo ya jugado: a cada juego de la biblioteca se le calcula la afinidad con un perfil armado **sin él**, y se mide con el AUC (probabilidad de que un juego jugado, 5 h o más, puntúe más que uno comprado y sin tocar, menos de 1 h; 0,50 es azar) contra dos criterios que no conocen a la persona: la popularidad (cantidad de reseñas) y la calidad (cota de Wilson). También hay una variante «por fecha» con lo comprado antes y después de un corte, solo para quien tiene historial de compras emparejable con su biblioteca (unos 40 a 90 juegos).
 

@@ -1708,6 +1708,31 @@
       el("p", "El precio de lista es el del catálogo público (puede estar desactualizado) y «llegó a bajar» es el mayor descuento que se le conoce, cuando hay dato. Mirá el precio de hoy en Steam antes de comprar.", "muted"));
   }
 
+  function buildValidation() {
+    const v = data.validation, names = crew.filter((n) => v?.members?.[n]);
+    if (!names.length) return null;
+    const f = (x) => (x === null || x === undefined ? "—" : x.toFixed(2).replace(".", ","));
+    const q = (x) => (x === null || x === undefined ? "—" : `${Math.round(x * 100)}%`);
+    const rows = names.map((n) => [n, v.members[n]]);
+    if (v.all) rows.push(["Todos", v.all]);
+    const main = table(["Integrante", "Jugó (5 h o más)", "Sin tocar (< 1 h)", "Perfil", "Popularidad", "Reseñas", "Perfil + popularidad", "Jugó, cuarto con más afinidad", "Jugó, cuarto con menos"],
+      rows.map(([n, e]) => [n, e.played, e.unplayed, f(e.auc_profile), f(e.auc_popularity), f(e.auc_quality), f(e.auc_blend), q(e.top_quartile_played), q(e.bottom_quartile_played)]));
+    const dated = names.filter((n) => v.members[n].by_date);
+    const later = dated.length ? [el("h4", "Por fecha: perfil armado con lo comprado antes del corte y evaluado sobre lo comprado después"),
+      table(["Integrante", "Corte", "Juegos", "Perfil", "Popularidad", "Perfil + popularidad"], dated.map((n) => {
+        const d = v.members[n].by_date;
+        return [n, d.cut.split("-").reverse().join("/"), d.played + d.unplayed, f(d.auc_profile), f(d.auc_popularity), f(d.auc_blend)];
+      }))] : [];
+    const a = v.all;
+    const reading = a ? (a.auc_profile > a.auc_popularity
+      ? `En conjunto el perfil (${f(a.auc_profile)}) separa lo jugado de lo no jugado mejor que la popularidad sola (${f(a.auc_popularity)}).`
+      : `En conjunto el perfil acierta (${f(a.auc_profile)}, donde 0,50 es azar) pero la popularidad sola acierta ${a.auc_profile < a.auc_popularity ? "más" : "igual"} (${f(a.auc_popularity)}): lo popular se juega más. Sumar las dos da ${f(a.auc_blend)}. El perfil sirve para ordenar entre opciones parecidas, no para decidir qué comprar.`) : "";
+    return playCard("¿Los perfiles aciertan?",
+      el("p", "A cada juego de la biblioteca se le calcula la afinidad con un perfil armado sin él, y se mira si lo que la persona terminó jugando (5 horas o más) puntúa más alto que lo que compró y no tocó. AUC: 0,50 es azar y 1 es perfecto. Popularidad y reseñas no conocen a la persona: son el punto de comparación.", "muted"),
+      ...(reading ? [el("p", reading)] : []), main, ...later,
+      el("p", "Se vuelve a calcular con cada sync. Es lo mismo que muestra deal-radar validate. Solo cuenta lo que Steam registra jugado, y el corte por fecha usa pocas compras.", "muted"));
+  }
+
   function buildPlan() {
     const p = data.plan;
     if (!p?.items?.length) return null;
@@ -1759,7 +1784,7 @@
   function buildAnProfile(box) {
     if (box.dataset.built) return;
     box.dataset.built = "1";
-    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildPlan(), buildBacklog(), buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
+    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildPlan(), buildBacklog(), buildValidation(), buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
     const nodes = [];
     for (const group of [top, more, wide]) if (group.length) { const pair = el("div", "", "pair"); pair.append(...group); nodes.push(pair); }
     box.replaceChildren(...(nodes.length ? nodes : [el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")]));
@@ -2582,6 +2607,11 @@
       data = json;
       $("meta").textContent = `Generado el ${data.generated_on} · objetivo −${data.min_cut}% · ${data.source}${data.fx?.rate ? ` · ${fxNote()}` : ""}`;
       crew = data.family?.members ?? data.playtime?.members ?? Object.keys(data.history?.wishlist?.series ?? {});
+      if (data.no_library?.length) {
+        const note = $("no-lib");
+        note.textContent = `Sin biblioteca de ${data.no_library.join(", ")}: su perfil es privado y Steam no entrega sus juegos, así que no cuentan como «ya lo tiene». Para incluirlos: Steam > Perfil > Privacidad > Detalles del juego: Público, y volvé a correr sync.`;
+        note.hidden = false;
+      }
       if (crew.length) {
         const strip = $("strip");
         for (const who of crew) strip.append(el("span", who), " / ");
@@ -2607,11 +2637,6 @@
         const fill = (id, values) => $(id).append(...[...new Set(values)].sort((a, b) => a.localeCompare(b, "es")).map((v) => new Option(v, v)));
         fill("lib-genre", (data.library ?? []).flatMap((g) => g.details?.genres ?? []));
         fill("lib-category", (data.library ?? []).flatMap((g) => g.details?.categories ?? []));
-      if (data.no_library?.length) {
-        const note = $("no-lib");
-        note.textContent = `Sin biblioteca de ${data.no_library.join(", ")}: su perfil es privado y Steam no entrega sus juegos, así que no cuentan como «ya lo tiene». Para incluirlos: Steam > Perfil > Privacidad > Detalles del juego: Público, y volvé a correr sync.`;
-        note.hidden = false;
-      }
         for (const id of ["lib-genre", "lib-category", "lib-sort", "lib-unplayed", "lib-sale", "lib-wished"]) $(id).onchange = () => buildLibrary();
         bindDlc("lib-hide-dlc");
         $("lib-search").oninput = () => buildLibrary();

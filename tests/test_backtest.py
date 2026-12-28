@@ -51,3 +51,12 @@ def test_by_date_uses_only_what_was_bought_before_the_cut():
     dated = out["members"]["Ana"]["by_date"]
     assert dated["cut"] == "2025-06-01" and dated["played"] + dated["unplayed"] == 8
     assert dated["auc_profile"] == 1.0
+
+
+def test_validation_waits_for_steam_tags(tmp_path):
+    from deal_radar import cli
+    from deal_radar.db import Store
+
+    store = Store(tmp_path / "x.duckdb")
+    assert cli._validation(store) is None  # sin etiquetas (todavía no hubo un sync con ellas) no hay nada que medir
+    store.close()

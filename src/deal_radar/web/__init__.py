@@ -36,6 +36,7 @@ def build_site(
     engagement: dict | None = None,
     recommendations: dict | None = None,
     plan: dict | None = None,
+    validation: dict | None = None,
     owned_hours: dict[int, dict[str, float]] | None = None,
     library_prices: dict | None = None,
     achievements: dict | None = None,
@@ -43,8 +44,8 @@ def build_site(
     purchases: dict | None = None,
     catalog: dict[int, dict] | None = None,
     dlc: dict[int, dict] | None = None,
-) -> Path:
     no_library: list[str] | None = None,
+) -> Path:
     counts = Counter(r.verdict for r in reports)
     dlc = dlc or {}
     full = details
@@ -61,10 +62,11 @@ def build_site(
         "engagement": engagement,
         "recommendations": recommendations,
         "plan": plan,
+        "validation": validation,
         "achievements": achievements,
+        "no_library": no_library or [],  # integrantes de los que Steam no entrega la biblioteca (perfil privado)
         "fx": fx,
         "purchases": purchases,
-        "no_library": no_library or [],  # integrantes de los que Steam no entrega la biblioteca (perfil privado)
         "library": _library_json(playtime, details, reviews or {}, shops or {}, family, library_prices or {}, reports, dlc),
         "games": [
             {

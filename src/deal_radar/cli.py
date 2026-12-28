@@ -948,6 +948,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         dlc_map = build_dlc_map(details, names)
         recommendations = _recommendations(store, reports, details, dlc_map, engagement)
         plan = _plan(store, settings, reports, family, recommendations, today, getattr(args, "fx_kind", None))
+        validation = _validation(store)
         base_titles = {**store.titles(), **{a: d["name"] for a, d in details.items() if d and d.get("name")}}
         owned_appids = {a for lib in store.member_libraries().values() for a in lib}
         dlc = annotate_games((purchases or {}).get("games") or [], dlc_map, base_titles, owned_appids)
@@ -969,12 +970,13 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         engagement=engagement,
         recommendations=recommendations,
         plan=plan,
+        validation=validation,
         owned_hours=owned_hours,
         library_prices=library_prices,
         achievements=achievements,
+        no_library=no_library,
         fx=fx,
         purchases=purchases,
-        no_library=no_library,
         dlc=dlc,
         catalog=catalog,
         today=today,
@@ -1366,6 +1368,32 @@ def cmd_invested(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def _validation(store: Store) -> dict | None:
+    """Prueba de los perfiles contra lo ya jugado (ver `backtest.py`); None si todavía no hay etiquetas de Steam."""
+    tags = {a: d.get("tags") or [] for a, (d, _) in store.external("tags").items()}
+    if not any(tags.values()):
+        return None
+    rows = store.member_playtime()
+    members = store.members()
+    libraries = store.member_libraries()
+    acquired = {}
+    for steamid in members:
+        names = {normalize_title(n): a for a, (n, _) in libraries.get(steamid, {}).items() if n}
+        days: dict[int, date] = {}
+        for t in store.purchases(steamid):
+            if t.kind != "purchase" or not t.day:
+                continue
+            for item in t.items:
+                appid = names.get(normalize_title(item))
+                if appid is not None and (appid not in days or t.day < days[appid]):
+                    days[appid] = t.day
+        acquired[steamid] = days
+    return run_backtest(
+        members=members, rows=rows, tags=tags, details=store.details(),
+        catalog=store.catalog_for(list({r[1] for r in rows})), acquired=acquired,
+    )
+
+
 def cmd_validate(settings: Settings, args: argparse.Namespace) -> int:
     """¿Los perfiles aciertan? Mide, con lo que cada integrante ya jugó, si la afinidad separa lo que juega de lo que compró y no tocó."""
     from rich.table import Table
@@ -1374,30 +1402,12 @@ def cmd_validate(settings: Settings, args: argparse.Namespace) -> int:
         return 1
     store = Store(settings.db_path)
     try:
-        tags = {a: d.get("tags") or [] for a, (d, _) in store.external("tags").items()}
-        if not any(tags.values()):
-            console.print("[red]Faltan las etiquetas de Steam: corré deal-radar sync.[/]")
-            return 1
-        rows = store.member_playtime()
-        members = store.members()
-        acquired = {}
-        for steamid in members:
-            names = {normalize_title(n): a for a, (n, _) in store.member_libraries().get(steamid, {}).items() if n}
-            days: dict[int, date] = {}
-            for t in store.purchases(steamid):
-                if t.kind != "purchase" or not t.day:
-                    continue
-                for item in t.items:
-                    appid = names.get(normalize_title(item))
-                    if appid is not None and (appid not in days or t.day < days[appid]):
-                        days[appid] = t.day
-            acquired[steamid] = days
-        result = run_backtest(
-            members=members, rows=rows, tags=tags, details=store.details(),
-            catalog=store.catalog_for(list({r[1] for r in rows})), acquired=acquired,
-        )
+        result = _validation(store)
     finally:
         store.close()
+    if result is None:
+        console.print("[red]Faltan las etiquetas de Steam: corré deal-radar sync.[/]")
+        return 1
     pct = lambda v: "—" if v is None else f"{v:.2f}".replace(".", ",")
     table = Table(title="Los perfiles contra lo que ya se jugó (AUC: 0,50 = azar, 1 = perfecto)")
     for head in ("Integrante", "Jugó (5 h o +)", "Sin tocar (< 1 h)", "Perfil", "Popularidad", "Reseñas", "Perfil + popularidad", "Jugó, cuarto con más afinidad", "Jugó, cuarto con menos"):
