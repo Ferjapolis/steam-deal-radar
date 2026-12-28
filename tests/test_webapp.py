@@ -23,10 +23,10 @@ ID2 = "76561190000000002"
 def test_parse_profile_accepts_ids_links_and_aliases():
     assert parse_profile(ID) == ("id", ID)
     assert parse_profile(f"https://steamcommunity.com/profiles/{ID}/") == ("id", ID)
-    assert parse_profile("https://steamcommunity.com/id/byikko") == ("vanity", "byikko")
-    assert parse_profile("steamcommunity.com/id/by-ikko/games") == ("vanity", "by-ikko")
-    assert parse_profile("byikko") == ("vanity", "byikko")
-    for bad in ("", "x", "https://evil.example/id/byikko extra?", "a b"):
+    assert parse_profile("https://steamcommunity.com/id/ejemplo") == ("vanity", "ejemplo")
+    assert parse_profile("steamcommunity.com/id/mi-alias/games") == ("vanity", "mi-alias")
+    assert parse_profile("ejemplo") == ("vanity", "ejemplo")
+    for bad in ("", "x", "https://evil.example/id/ejemplo extra?", "a b"):
         with pytest.raises(ValueError):
             parse_profile(bad)
 
@@ -40,13 +40,13 @@ def test_resolve_profile_uses_xml_without_key_and_hides_the_key_in_errors():
         return httpx.Response(200, text=xml)
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    assert resolve_profile(client, "vanity", "byikko", None) == (ID, "Niko")
+    assert resolve_profile(client, "vanity", "ejemplo", None) == (ID, "Niko")
     assert seen[0].host == "steamcommunity.com" and seen[0].params["xml"] == "1"
     assert resolve_profile(client, "id", ID2, None) == (ID2, None)
 
     boom = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
     with pytest.raises(LookupError) as exc:
-        resolve_profile(boom, "vanity", "byikko", "SECRETKEY")
+        resolve_profile(boom, "vanity", "ejemplo", "SECRETKEY")
     assert "SECRETKEY" not in str(exc.value)
     empty = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, text="<response><error>x</error></response>")))
     with pytest.raises(LookupError):
@@ -191,7 +191,7 @@ def test_add_and_remove_members(server, monkeypatch):
     app, port, _, tmp = server()
     monkeypatch.setattr(webapp, "make_client", lambda timeout=15: httpx.Client(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, text=f"<profile><steamID64>{ID2}</steamID64><steamID>Niko</steamID></profile>"))))
-    code, body = call(port, "POST", "/api/members", {"name": "", "profile": "https://steamcommunity.com/id/byikko"})
+    code, body = call(port, "POST", "/api/members", {"name": "", "profile": "https://steamcommunity.com/id/ejemplo"})
     assert code == 201 and body == {"name": "Niko"}
     assert [m["name"] for m in call(port, "GET", "/api/status")[1]["members"]] == ["Fer", "Niko"]
     assert call(port, "POST", "/api/members", {"name": "Otro", "profile": ID2})[0] == 400  # mismo perfil

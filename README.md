@@ -8,6 +8,7 @@ uv run deal-radar report    # proyección por juego (+ CSV en reports/)
 uv run deal-radar web       # resumen en el navegador (http://127.0.0.1:9730)
 uv run deal-radar web --lan # ídem, visible desde otros dispositivos de la red
 uv run deal-radar calendar  # próximas ofertas estacionales
+uv run deal-radar pdf       # resumen en PDF para compartir (reports/resumen_AAAA-MM-DD.pdf)
 uv run deal-radar datasets  # datasets públicos de Steam (ver «Datasets públicos»)
 ```
 
@@ -162,7 +163,7 @@ La web agrega, por juego, **quién lo desea**, **quién ya lo tiene** y **cuánt
 - **Interés** = 3 por cada integrante que lo desea + hasta 5 por juegos de su saga que el grupo ya tiene + 2 si suman ≥ 20 h en la saga (1 si ≥ 5 h).
 - **Saga** = la franquicia que declara Steam; si falta, el nombre sin número ni subtítulo (`Portal 2` y `Portal: Still Alive` → `portal`). Es una heurística: puede juntar de más o de menos.
 
-## Historial
+## Análisis
 
 La pestaña **Análisis** de la web (antes Historial; `#historial` sigue funcionando) tiene cuatro grupos. En **Compras** y **Deseos** el selector de integrante filtra el análisis; los otros dos miran a todo el grupo.
 
@@ -223,7 +224,20 @@ FROM price_history h JOIN games g USING (itad_id)
 WHERE g.on_wishlist ORDER BY g.title, h.ts;
 ```
 
-Tablas: `games` (wishlist + mapeo appid → id de ITAD) y `price_history` (cambios de precio en Steam).
+Tablas:
+
+| Tabla | Qué guarda |
+|---|---|
+| `games`, `price_history` | wishlist de `STEAM_ID64` con el mapeo appid → id de ITAD, y los cambios de precio en Steam |
+| `members` | integrantes del grupo (SteamID64 y nombre, de `family.toml`) |
+| `member_wishlist`, `member_library` | wishlist y biblioteca de cada integrante (horas jugadas, últimas 2 semanas, último uso) |
+| `wishlist_events`, `library_log` | cada deseo agregado o quitado y una foto de la biblioteca por sync (alimentan *Evolución*) |
+| `sync_runs` | una fila por sync (fecha); de ahí salen el sync diario y las comparaciones entre fechas |
+| `app_info` | nombre, franquicia y desarrollador de cada juego |
+| `game_details` | ficha de Steam de cada juego (JSON): portada, géneros, categorías, DLC |
+| `purchase_history` | transacciones de cada integrante, importadas de `data/purchases/` |
+| `external_data` | reseñas, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
+| `dataset_catalog`, `dataset_prices` | datasets públicos: ficha de cada juego y precios diarios, por fuente |
 
 ## Fuentes y límites
 
@@ -231,6 +245,17 @@ Tablas: `games` (wishlist + mapeo appid → id de ITAD) y `price_history` (cambi
 - Historial: IsThereAnyDeal API (`games/lookup/v1`, `games/history/v2`, tienda Steam = id 61). Si ITAD cambia de versión, se ajusta en `src/deal_radar/itad.py`.
 - El historial de ITAD registra **cambios** de precio; un descuento de pocas horas fuera de una estacional puede no aparecer.
 - Es una proyección estadística, no una garantía: los publishers cambian de política (y algunos, como Nintendo, casi no rebajan).
+
+## Privacidad y datos personales
+
+El repo está pensado para que **nada personal llegue a git**. Antes de subirlo o compartirlo, revisá:
+
+- **No se versionan** (están en `.gitignore`): `.env` (claves y tu SteamID), `family.toml` y `family.toml.bak` (SteamID64 de cada integrante), `data/*.duckdb` (wishlist, bibliotecas, compras), `data/purchases/` (historial de compras de cada persona), `data/datasets/`, `data/fx.json` y `data/fx_history_*.json`, `data/web_*.json`, `logs/` y `reports/` (PDF, `inversion.html` y `data.json`, que traen montos y nombres).
+- **Sí se versionan** solo ejemplos con datos inventados: `.env.example` (sin valores) y `family.example.toml` (IDs `76561190000000001`). Los tests usan IDs y perfiles de mentira; no pongas ahí un SteamID, alias o compra reales.
+- **Guardá el HTML del historial de compras fuera del repo**: tiene datos de pago. El importador no guarda dígitos de tarjeta ni a quién regalaste.
+- **Antes de un commit**: `git status` y `git diff --cached`. Para comprobar que algo está ignorado: `git check-ignore -v family.toml`.
+- **Con `web --lan`** cualquiera en tu red puede *ver* el resumen (totales de compras incluidos); las acciones que cambian algo piden el código de administrador que se imprime al arrancar. No lo pegues en issues, chats ni commits.
+- **Identidad de los commits:** git guarda en cada commit el nombre y el correo de `user.name` / `user.email`. Si el repo va a ser público y no querés exponer tu correo, configurá uno `noreply` antes de commitear (`git config user.email ...`); lo ya commiteado conserva el anterior.
 
 ## Tests
 

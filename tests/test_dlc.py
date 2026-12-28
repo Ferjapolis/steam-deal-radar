@@ -39,10 +39,10 @@ def test_match_gives_up_on_a_tie():
 
 def test_annotate_groups_dlc_under_the_base_row_and_summarizes_by_member():
     games = [
-        row("Northgard: Definitive", None, Niko=member(70.5, "2022-03-31")),
-        row("Northgard - Gardariki", None, Niko=member(2.69, "2025-06-10")),
-        row("Northgard - Svardilfari, Clan of the Horse", None, Fer=member(1.49)),
-        row("Northgard - Sváfnir", None, Niko=member(None, refunded=True)),
+        row("Northgard: Definitive", None, Ana=member(60.0, "2022-01-01")),
+        row("Northgard - Gardariki", None, Ana=member(3.0, "2025-01-01")),
+        row("Northgard - Svardilfari, Clan of the Horse", None, Fer=member(2.0)),
+        row("Northgard - Sváfnir", None, Ana=member(None, refunded=True)),
         row("Otro juego", 7, Fer=member(10.0)),
     ]
     summary = annotate_games(games, build_dlc_map(DETAILS, NAMES), {NORTHGARD: "Northgard: Definitive Edition"})
@@ -52,12 +52,12 @@ def test_annotate_groups_dlc_under_the_base_row_and_summarizes_by_member():
     assert svard["dlc_of"]["row"] == "Northgard: Definitive"  # el título del historial es más corto que el de la tienda
     assert summary[NORTHGARD]["total"] == 3
     owned = {d["title"]: d["members"] for d in summary[NORTHGARD]["owned"]}
-    assert owned["Northgard - Svardilfari, Clan of the Horse"]["Fer"]["paid"] == 1.49
-    assert owned["Northgard - Sváfnir"]["Niko"]["refunded"] is True
+    assert owned["Northgard - Svardilfari, Clan of the Horse"]["Fer"]["paid"] == 2.0
+    assert owned["Northgard - Sváfnir"]["Ana"]["refunded"] is True
 
 
 def test_annotate_leaves_dlc_without_base_row_standalone():
-    games = [row("Northgard - Gardariki", None, Niko=member(2.69))]
+    games = [row("Northgard - Gardariki", None, Ana=member(3.0))]
     annotate_games(games, build_dlc_map(DETAILS, NAMES), {NORTHGARD: "Northgard: Definitive Edition"})
     assert games[0]["dlc_of"]["row"] is None and games[0]["dlc_of"]["title"] == "Northgard: Definitive Edition"
 
@@ -65,8 +65,8 @@ def test_annotate_leaves_dlc_without_base_row_standalone():
 def test_dlc_missing_from_the_base_list_is_inferred_from_the_owned_base():
     """Svardilfari no figura en la lista de DLC de la ficha, pero «Northgard - …» es de la única Northgard que tenemos."""
     games = [
-        row("Northgard: Definitive", None, Niko=member(70.5)),
-        row("Northgard - Svardilfari, Clan of the Horse", None, Fer=member(1.49)),
+        row("Northgard: Definitive", None, Ana=member(60.0)),
+        row("Northgard - Svardilfari, Clan of the Horse", None, Fer=member(2.0)),
     ]
     summary = annotate_games(games, {}, {NORTHGARD: "Northgard: Definitive Edition", 99: "Northgard Battlegrounds"}, {NORTHGARD})
     assert games[1]["dlc_of"] == {"appid": NORTHGARD, "title": "Northgard: Definitive Edition", "row": "Northgard: Definitive"}
