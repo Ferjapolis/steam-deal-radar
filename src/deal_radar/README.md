@@ -17,6 +17,7 @@ El código del proyecto. Volver al [README principal](../../README.md). La web t
 | `deck.py` | Calificación de Valve para Steam Deck de cada juego. |
 | `engagement.py` | Avance de cada integrante en los juegos de historia (horas contra lo estimado) y logros de Steam. |
 | `recommend.py` | Qué juegos de la lista de deseos le van a cada integrante, según lo que juega y termina (etiquetas de usuario de Steam). |
+| `argentina.py` | Impuestos sobre el precio en dólares (dólar oficial + IVA + percepciones) y termómetro del precio regional contra lo que sugiere Valve. |
 | `budget.py` | `deal-radar budget`: gasto real por trimestre (en dólares) de cada integrante y del grupo, y si tiende a un monto fijo. |
 | `backtest.py` | `deal-radar validate`: mide si esos perfiles aciertan con lo que cada integrante ya jugó. |
 | `web/`, `webapp.py` | La web y su servidor. |
@@ -60,6 +61,13 @@ CheapShark limita las consultas, así que se piden de a una por segundo y hasta 
 `budget.py` mide cuánto se gasta de verdad por trimestre, para saber si conviene hablar de un presupuesto fijo. Suma compras, regalos y gastos dentro de juegos, menos reembolsos; lo cobrado en pesos se pasa a dólares con la cotización de ese día (`--dolar`, default bolsa), y la carga de la cartera no cuenta. Los trimestres sin compras valen cero (un monto «fijo» se mide también contra los trimestres en que no se compró nada) y el trimestre en curso queda aparte. La **variación** es el desvío ÷ promedio de los últimos 8 trimestres: hasta 0,35 se lee como casi fijo, hasta 0,75 como variable y más como irregular. También dice qué parte de lo gastado cayó dentro de una estacional de Steam.
 
 Con las compras cargadas hasta ahora ningún integrante gasta un monto fijo (variación de 0,67 a 0,81) y el grupo es variable (0,53) con un nivel que sube: unos US$105 por trimestre en los últimos 8, contra US$76 en los 4 anteriores. Solo 16 a 27 % del gasto cae dentro de una estacional.
+
+### Impuestos y precio regional (`argentina.py`)
+
+Dos ideas de la extensión [Steamcito](https://steamcito.com.ar/) (gratuita y de código abierto) aplicadas con datos propios; no se usa su código ni se consulta su sitio al correr.
+
+- **Con tarjeta**, Steam cobra el precio en dólares y la tarjeta lo pasa a pesos al **dólar oficial (venta)** más el **IVA de servicios digitales (21 %)**, que es lo único nacional hoy. Con el oficial de hoy da lo mismo que muestra Steamcito (1 US$ = $2.002,55 con $1.655 de oficial). Según la provincia y la tarjeta se suman **percepciones** (ingresos brutos: 2 % en CABA y Buenos Aires, hasta 5,5 % en otras; sellos: 1,2 % solo con crédito en algunas provincias): se cargan a mano en *Ajustes → Percepciones provinciales* (0 a 20 %, por defecto 0) y se suman al 21 %. Es una aproximación aditiva. Se muestra en cada propuesta del presupuesto, en lo que cada integrante suele gastar y en la ficha de cada juego. Los montos del historial de compras (y por lo tanto el presupuesto en dólares) son lo que cobra Steam, sin impuestos: los de la tarjeta se suman encima.
+- **Precio regional**: Valve sugiere a los editores un precio para Argentina a partir del de EE. UU. (tabla de 2025; Valve la revisa cada octubre y hay que actualizarla en `VALVE_AR`). Se compara el precio de **lista** en Argentina con el sugerido para el de lista de EE. UU. (mínimo conocido de GG.deals o CheapShark, o el catálogo público): **muy bueno** si es 25 % o más por debajo, **normal** si está dentro del 25 % y **alto** si es 25 % o más por encima. Con tus 541 juegos comparables: 329 normales, 191 altos (grandes editores que cobran lo mismo que en EE. UU., como Call of Duty o GTA a US$59,99) y 21 muy buenos (como Hades, a US$4,99). Un precio «alto» de lista puede estar en oferta y ser bueno igual; es una pista de quién regionalizó, no un veredicto.
 
 ### Presupuesto con rango y qué comprar
 

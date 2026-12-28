@@ -37,6 +37,8 @@ def build_site(
     recommendations: dict | None = None,
     plan: dict | None = None,
     validation: dict | None = None,
+    tax: dict | None = None,
+    regional: dict[int, dict] | None = None,
     owned_hours: dict[int, dict[str, float]] | None = None,
     library_prices: dict | None = None,
     achievements: dict | None = None,
@@ -63,6 +65,7 @@ def build_site(
         "recommendations": recommendations,
         "plan": plan,
         "validation": validation,
+        "tax": tax,
         "achievements": achievements,
         "no_library": no_library or [],  # integrantes de los que Steam no entrega la biblioteca (perfil privado)
         "fx": fx,
@@ -83,6 +86,7 @@ def build_site(
                 "dlc_of": _dlc_of(full.get(r.appid), full),
                 "reviews": (reviews or {}).get(r.appid) or None,
                 "deck": ((deck or {}).get(r.appid) or {}).get("category") or None,  # 1 no compatible, 2 jugable, 3 verificado
+                "regional": (regional or {}).get(r.appid),  # precio de lista en Argentina contra lo que sugiere Valve
                 "shops": _shops_json((shops or {}).get(r.appid), r.current_price),
                 "catalog": _catalog_json((catalog or {}).get(r.appid), r.current_price, today),
                 "at_low": _at_low(r),

@@ -301,6 +301,11 @@ def test_settings_validate_and_rebuild_on_min_cut_change(server):
     assert call(port, "POST", "/api/settings", {"uses_deck": True})[0] == 200 and len(built) == n + 1  # cambia los veredictos: rearma
     assert app.uses_deck() and call(port, "GET", "/api/status")[1]["settings"]["uses_deck"] is True
     assert call(port, "POST", "/api/settings", {"uses_deck": True})[0] == 200 and len(built) == n + 1  # sin cambio, no rearma
+    assert call(port, "GET", "/api/status")[1]["settings"]["tax_extra"] == 0.0
+    assert call(port, "POST", "/api/settings", {"tax_extra": 2.5})[0] == 200 and len(built) == n + 2  # cambia los pesos con impuestos: rearma
+    assert app.tax_extra() == 2.5 and call(port, "GET", "/api/status")[1]["settings"]["tax_extra"] == 2.5
+    assert call(port, "POST", "/api/settings", {"tax_extra": 2.5})[0] == 200 and len(built) == n + 2
+    assert call(port, "POST", "/api/settings", {"tax_extra": 40})[0] == 400 and call(port, "POST", "/api/settings", {"tax_extra": -1})[0] == 400
 
 
 def test_lan_mode_needs_the_admin_token_only_for_remote_clients(server, monkeypatch):

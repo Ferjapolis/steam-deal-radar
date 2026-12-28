@@ -150,6 +150,14 @@
   .bars + .tscroll, .bars + p { margin-top: 12px; }
   .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; align-items: start; }
   .cols2 > .full { grid-column: 1 / -1; }
+  .an-split { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 0 18px; align-items: start; }
+  .an-col > .chart:first-child { margin-top: 0; }
+  .toc { position: sticky; top: 64px; z-index: 1; display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; border: 0; background: transparent; max-height: calc(100vh - 78px); overflow: auto; }
+  .toc h4 { margin: 0 0 8px; }
+  .toc button { text-align: left; border: 0; border-left: 3px solid var(--line); background: transparent; padding: 6px 10px; font: 600 .8rem var(--mono); cursor: pointer; color: var(--ink); }
+  .toc button:hover { background: var(--card); }
+  .toc button.on { border-left-color: var(--pink); background: var(--card); }
+  @media (max-width: 900px) { .an-split { grid-template-columns: minmax(0, 1fr); } .toc { position: static; flex-direction: row; flex-wrap: wrap; max-height: none; } .toc h4 { width: 100%; } }
   @media (max-width: 900px) { .cols2 { grid-template-columns: minmax(0, 1fr); } }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 0 14px; align-items: start; }
   .radar { display: block; width: 100%; max-width: 560px; margin: 0 auto; touch-action: pan-y; }
@@ -845,6 +853,15 @@
     box.replaceChildren();
   }
 
+  const taxNote = () => `${num(data.tax.iva, 0)} % de IVA${data.tax.extra ? ` + ${num(data.tax.extra, 1)} % de percepciones` : ""}`;
+  const REGIONAL_NOTE = { "muy bueno": "el editor cargó un precio 25 % o más por debajo de lo que sugiere Valve", "normal": "dentro del 25 % de lo que sugiere Valve", "alto": "25 % o más por encima de lo que sugiere Valve (suele pasar con los grandes editores)" };
+  const regionalChip = (r) => Object.assign(el("span", r.label, r.label === "muy bueno" ? "chip owned" : "chip"), { title: `${REGIONAL_NOTE[r.label]}: lista US$${num(r.ar, 2)} en Argentina contra US$${num(r.suggested, 2)} sugeridos para un juego de US$${num(r.us, 2)} en EE. UU.` });
+  function regionalLine(r) {
+    const p = el("p", "", "muted");
+    p.append("Precio regional: ", regionalChip(r), ` · lista de US$${num(r.ar, 2)} en Argentina; Valve sugiere US$${num(r.suggested, 2)} (en EE. UU. US$${num(r.us, 2)}).`);
+    return p;
+  }
+
   function renderDetail(game, panel) {
     const box = $(`detail-${panel}`), d = game.details;
     const store = `https://store.steampowered.com/app/${game.appid}/`;
@@ -865,6 +882,9 @@
     nodes.push(el("h3", game.title, "dtitle"), line);
     if (game.currency === "USD" && data.fx?.rate && game.current_price != null)
       nodes.push(el("p", `En pesos: ≈ ${ars(game.current_price)} al ${fxNote()}.`, "muted"));
+    if (data.tax && game.currency === "USD" && game.current_price != null)
+      nodes.push(el("p", `Pagando con tarjeta (dólar oficial + ${taxNote()}): ≈ ${peso(Math.round(game.current_price * data.tax.rate))}.`, "muted"));
+    if (game.regional) nodes.push(regionalLine(game.regional));
     if (game.reason) nodes.push(el("p", game.reason, "muted"));
     if (d) {
       const facts = [
@@ -1740,20 +1760,22 @@
     const p = data.plan;
     if (!p?.items?.length) return null;
     const names = crew.filter((n) => p.budgets[n]);
-    const budgets = table(["Integrante", "Suele gastar (mediana)", "Rango (cuartiles)", "Gastado en el trimestre", "Margen típico"], names.map((n) => {
+    const budgets = table(["Integrante", "Suele gastar (mediana)", ...(p.tax ? ["En pesos con impuestos"] : []), "Rango (cuartiles)", "Gastado en el trimestre", "Margen típico"], names.map((n) => {
       const b = p.budgets[n];
-      return [n, usd(b.typical, 0), `${usd(b.low, 0)} a ${usd(b.high, 0)}`, usd(b.spent, 0), usd(b.left_typical, 0)];
+      return [n, usd(b.typical, 0), ...(p.tax ? [peso(b.typical_ars)] : []), `${usd(b.low, 0)} a ${usd(b.high, 0)}`, usd(b.spent, 0), usd(b.left_typical, 0)];
     }));
     const STATUS = { "entra": "entra en lo que suele gastar", "rango alto": "entra solo en el rango alto", "supera": "supera lo que suele gastar", "sin historial": "nadie de los interesados tiene historial de compras" };
-    const rows = table(["Juego", "Precio", "Compra", "Interesados", "Afinidad", "Encaja"], p.items.map((g) => {
+    const regionalOf = Object.fromEntries(data.games.map((x) => [x.appid, x.regional]));
+    const rows = table(["Juego", "Precio", ...(p.tax ? ["Con impuestos"] : []), "Precio regional (de lista)", "Compra", "Interesados", "Afinidad", "Encaja"], p.items.map((g) => {
       const link = Object.assign(el("a", g.title, "ext"), { href: `https://store.steampowered.com/app/${g.appid}/`, target: "_blank", rel: "noopener" });
       const price = `${usd(g.price)}${g.cut ? ` (−${g.cut}%)` : ""}${g.at_low ? " · en su mínimo" : ""}`;
-      return [link, price, g.buyer ?? "—", g.interested.join(", "), g.fit != null ? `${g.fit}%` : "—",
+      return [link, price, ...(p.tax ? [peso(g.ars)] : []), regionalOf[g.appid] ? regionalChip(regionalOf[g.appid]) : "—", g.buyer ?? "—", g.interested.join(", "), g.fit != null ? `${g.fit}%` : "—",
         Object.assign(el("span", g.status, g.status === "entra" ? "chip owned" : "chip"), { title: STATUS[g.status] })];
     }));
     const note = p.without_history.length ? `Sin historial de compras cargado: ${p.without_history.join(", ")} (no se les asigna presupuesto).` : "";
     return playCard(`Presupuesto y qué comprar (${p.quarter})`,
       el("p", `Lo que cada persona suele gastar por trimestre, según los últimos ${Object.values(p.budgets)[0].quarters} trimestres: la mediana y el rango entre cuartiles.${p.days_left === null ? " Al trimestre en curso le quedan pocos días: se planifica el que viene." : ""}`, "muted"),
+      ...(p.tax ? [el("p", `Pagando con tarjeta, cada dólar sale ≈ ${peso(Math.round(p.tax.rate))}: dólar oficial ${peso(Math.round(p.tax.official))} + ${taxNote()}. Los montos en dólares son lo que cobra Steam; la tarjeta les suma los impuestos.`, "muted")] : []),
       budgets, el("h4", "Qué conviene comprar primero"),
       el("p", "Orden por prioridad: interés (afinidad de los interesados) 50 %, oferta (descuento y cercanía al mínimo) 30 % y cuántos lo quieren 20 %. Compra quien más margen típico le queda entre los interesados, y cada compra descuenta de su margen. Solo juegos en COMPRAR que nadie del grupo tiene ya cubiertos por Préstamo familiar.", "muted"),
       rows, ...(note ? [el("p", note, "muted")] : []),
@@ -1787,12 +1809,44 @@
   function buildAnProfile(box) {
     if (box.dataset.built) return;
     box.dataset.built = "1";
-    const engagement = buildEngagement();
-    engagement?.classList.add("full");  // la tarjeta de avance ocupa las dos columnas
-    const cards = [buildRadar(), buildHeatmap(), buildGenreBalance(), buildCoverage(), buildPlan(), buildBacklog(), engagement, buildRecommendations(), buildDiscoveries(), buildValidation()].filter(Boolean);
-    const grid = el("div", "", "cols2");
-    grid.append(...cards);
-    box.replaceChildren(cards.length ? grid : el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted"));
+    // índice a la izquierda y una sola columna de tarjetas: [texto del índice, tarjeta]
+    const items = [
+      ["Radar de perfiles", buildRadar()], ["Mapa de calor", buildHeatmap()], ["Género: compra y juego", buildGenreBalance()],
+      ["Cobertura del grupo", buildCoverage()], ["Qué comprar y quién", buildPlan()], ["Pendientes", buildBacklog()],
+      ["Avance en historias", buildEngagement()], ["Qué le conviene a cada uno", buildRecommendations()],
+      ["Para mirar", buildDiscoveries()], ["¿Los perfiles aciertan?", buildValidation()],
+    ].filter(([, card]) => card);
+    if (!items.length) { box.replaceChildren(el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")); return; }
+    const toc = el("div", "", "toc"), col = el("div", "", "an-col"), links = new Map();
+    toc.setAttribute("role", "navigation");
+    toc.setAttribute("aria-label", "Índice de Perfiles");
+    toc.append(el("h4", "En esta sección"));
+    items.forEach(([label, card], i) => {
+      card.id = `an-p-${i}`;
+      card.classList.remove("full");
+      const link = el("button", label);
+      link.onclick = () => card.scrollIntoView({ behavior: "smooth", block: "start" });
+      links.set(card, link);
+      toc.append(link);
+      col.append(card);
+    });
+    const split = el("div", "", "an-split");
+    split.append(toc, col);
+    box.replaceChildren(split);
+    // marca en el índice la tarjeta que se está leyendo
+    const seen = new Set();
+    const mark = () => {
+      const first = items.map(([, c]) => c).find((c) => seen.has(c)) ?? items[0][1];
+      links.forEach((l, c) => l.classList.toggle("on", c === first));
+    };
+    if ("IntersectionObserver" in window) {
+      const io = new IntersectionObserver((entries) => {
+        for (const e of entries) e.isIntersecting ? seen.add(e.target) : seen.delete(e.target);
+        mark();
+      }, { rootMargin: "-70px 0px -55% 0px" });
+      items.forEach(([, c]) => io.observe(c));
+    }
+    mark();
   }
 
   // ---------- Análisis: cuatro grupos
@@ -2493,6 +2547,11 @@
     saveDeck.onclick = () => guard(deckMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ uses_deck: deckBox.checked }) }), "Guardado: el resumen se armó de nuevo. Recargá la página para verlo.");
     const deckRow = el("label", "", "check");
     deckRow.append(deckBox, document.createTextNode(" Jugamos en Steam Deck"), saveDeck);
+    const taxIn = Object.assign(el("input"), { type: "number", min: 0, max: 20, step: 0.1, value: st.settings.tax_extra ?? 0 });
+    const taxMsg = el("p", "", "msg"), saveTax = el("button", "Guardar", "primary");
+    saveTax.onclick = () => guard(taxMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ tax_extra: Number(taxIn.value) }) }), "Guardado: el resumen se armó de nuevo. Recargá la página para verlo.");
+    const taxRow = el("div", "", "form");
+    taxRow.append(field("Percepciones provinciales (%)", taxIn), saveTax);
     const fxSelect = el("select");
     fxSelect.append(new Option("No convertir (solo dólares)", "none"));
     for (const [kind, info] of Object.entries(data.fx?.rates ?? {})) fxSelect.append(new Option(`${info.label} · ${peso(info.sell)}`, kind));
@@ -2505,6 +2564,7 @@
       ? "Steam cobra en dólares; lo que pagás en pesos depende del medio de pago (billetera con dólar MEP, o tarjeta con el recargo de percepciones). Elegí el que te represente. Cotización de DolarApi.com, se renueva cada 6 horas."
       : "Todavía no hay cotización guardada (hace falta conexión con DolarApi.com). Volvé a abrir la web o corré un sync.";
     left.push(card("Ajustes", cutRow, cutMsg, fxRow, fxMsg, el("p", fxHelp, "muted"),
+      taxRow, taxMsg, el("p", "Con tarjeta, los precios en pesos llevan el IVA de servicios digitales (21 %). Acá sumás lo que tu provincia o tu tarjeta cobran de más: percepción de ingresos brutos (2 % en CABA y Buenos Aires, hasta 5,5 % en otras) y sellos (1,2 % en algunas provincias, solo con tarjeta de crédito). Dejalo en 0 si pagás con una billetera o no te las cobran.", "muted"),
       deckRow, deckMsg, el("p", "Con esto prendido, un juego que Valve califica como no compatible con Steam Deck deja de figurar como COMPRAR (pasa a ESPERAR, con el motivo a la vista) aunque el precio acompañe. Apagado, el veredicto depende solo del precio.", "muted"),
       el("p", `País de los precios: ${st.settings.country} · fuente de precios: ${st.source === "ITAD" ? "IsThereAnyDeal" : "tienda de Steam"}.`, "muted")));
 

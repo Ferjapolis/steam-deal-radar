@@ -40,7 +40,7 @@ KEY_NAMES = ("STEAM_API_KEY", "ITAD_API_KEY", "GGDEALS_API_KEY")
 LOG_LINES = 400
 MAX_ATTEMPTS_PER_DAY = 3
 RETRY_AFTER = timedelta(minutes=30)
-DEFAULT_SETTINGS = {"auto_enabled": True, "auto_time": "16:00", "min_cut": None, "fx_kind": DEFAULT_KIND, "purchases_path": "", "uses_deck": False}
+DEFAULT_SETTINGS = {"auto_enabled": True, "auto_time": "16:00", "min_cut": None, "fx_kind": DEFAULT_KIND, "purchases_path": "", "uses_deck": False, "tax_extra": 0.0}
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
@@ -215,6 +215,12 @@ class WebApp:
     def uses_deck(self) -> bool:
         return bool(self.web_settings().get("uses_deck"))
 
+    def tax_extra(self) -> float:
+        try:
+            return max(0.0, min(float(self.web_settings().get("tax_extra") or 0), 20.0))
+        except (TypeError, ValueError):
+            return 0.0
+
     def fx_kind(self) -> str:
         kind = self.web_settings()["fx_kind"]
         return kind if kind in (*KINDS, NONE) else DEFAULT_KIND
@@ -330,7 +336,7 @@ class WebApp:
                 "last_run": None if state.get("last_ok") or job["running"] else _iso(self.last_db_run()),
             },
             "auto": {"enabled": ws["auto_enabled"], "time": ws["auto_time"], "next": nxt.isoformat(timespec="minutes") if nxt else None},
-            "settings": {"min_cut": self.min_cut(), "country": settings.country, "fx_kind": self.fx_kind(), "purchases_path": self.purchases_path(), "uses_deck": self.uses_deck()},
+            "settings": {"min_cut": self.min_cut(), "country": settings.country, "fx_kind": self.fx_kind(), "purchases_path": self.purchases_path(), "uses_deck": self.uses_deck(), "tax_extra": self.tax_extra()},
             "keys": {name: bool(os.environ.get(name)) for name in KEY_NAMES},
             "members": [{"name": m.name, "id_tail": m.steamid[-4:], "last_purchase": self.last_purchase(m.steamid)} for m in self.members()],
             "needs_token": self.lan,
@@ -586,6 +592,12 @@ def make_handler(app: WebApp, directory: Path):
                 if "uses_deck" in body:
                     changed = changed or bool(body["uses_deck"]) != app.uses_deck()
                     ws["uses_deck"] = bool(body["uses_deck"])
+                if "tax_extra" in body:
+                    extra = float(body["tax_extra"])
+                    if not 0 <= extra <= 20:
+                        raise ValueError("Las percepciones van de 0 a 20 %.")
+                    changed = changed or extra != app.tax_extra()
+                    ws["tax_extra"] = extra
                 if "purchases_path" in body:
                     text = str(body["purchases_path"]).strip().strip('"')
                     if text and not Path(text).is_file():

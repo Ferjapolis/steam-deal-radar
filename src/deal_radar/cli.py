@@ -18,6 +18,7 @@ from .family import FamilyInsights, build_family
 from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
+from .argentina import regional, tax_payload, with_pesos
 from .backtest import run_backtest
 from .budget import build_budget, build_plan
 from .purchases import hours_per_money, load_json, normalize_title, read_history, summarize
@@ -635,6 +636,35 @@ def _build_reports(settings: Settings, args: argparse.Namespace, today: date) ->
     return sort_reports(reports)
 
 
+def _tax_extra(settings: Settings, args: argparse.Namespace) -> float:
+    """Percepciones provinciales (%) que se suman al IVA: el ajuste de la web (data/web_settings.json) o `args.tax_extra`."""
+    explicit = getattr(args, "tax_extra", None)
+    if explicit is not None:
+        return float(explicit)
+    try:
+        saved = json.loads((settings.db_path.parent / "web_settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0.0
+    try:
+        return float(saved.get("tax_extra") or 0) if isinstance(saved, dict) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _regional(reports, lows: dict, catalog: dict) -> dict[int, dict]:
+    """Precio regional de cada juego (lista de Argentina contra lo que Valve sugiere para su precio de EE. UU.).
+    El precio de lista de EE. UU. sale del mínimo conocido (GG.deals, CheapShark...) o, si no, del catálogo público."""
+    out = {}
+    for r in reports:
+        if r.currency != "USD" or not r.regular:
+            continue
+        us = (lows.get(r.appid) or (None, None, None, None))[3] or (catalog.get(r.appid) or {}).get("price")
+        found = regional(us, r.regular)
+        if found:
+            out[r.appid] = found
+    return out
+
+
 def _uses_deck(settings: Settings, args: argparse.Namespace) -> bool:
     """¿El grupo juega en Steam Deck? Lo decide el ajuste de la web (data/web_settings.json) o, si el comando lo trae, `args.uses_deck`."""
     explicit = getattr(args, "uses_deck", None)
@@ -949,6 +979,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         recommendations = _recommendations(store, reports, details, dlc_map, engagement)
         plan = _plan(store, settings, reports, family, recommendations, today, getattr(args, "fx_kind", None))
         validation = _validation(store)
+        regional_prices = _regional(reports, _known_lows(store), store.catalog_for([r.appid for r in reports]))
         base_titles = {**store.titles(), **{a: d["name"] for a, d in details.items() if d and d.get("name")}}
         owned_appids = {a for lib in store.member_libraries().values() for a in lib}
         dlc = annotate_games((purchases or {}).get("games") or [], dlc_map, base_titles, owned_appids)
@@ -956,6 +987,8 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         store.close()
     rates, fetched_at = get_rates(settings.db_path.parent / "fx.json", utcnow(), make_client)
     fx = fx_payload(rates, getattr(args, "fx_kind", None), fetched_at)
+    tax = tax_payload(fx, _tax_extra(settings, args))
+    plan = with_pesos(plan, tax)
 
     return build_site(
         reports,
@@ -976,6 +1009,8 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         achievements=achievements,
         no_library=no_library,
         fx=fx,
+        tax=tax,
+        regional=regional_prices,
         purchases=purchases,
         dlc=dlc,
         catalog=catalog,
@@ -991,7 +1026,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     env_path = Path(args.env)
 
     def rebuild(min_cut: int, fx_kind: str) -> None:
-        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut, "fx_kind": fx_kind, "purchases_path": app.purchases_path(), "uses_deck": app.uses_deck()}))
+        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut, "fx_kind": fx_kind, "purchases_path": app.purchases_path(), "uses_deck": app.uses_deck(), "tax_extra": app.tax_extra()}))
 
     app = WebApp(
         env_path=env_path,
@@ -1001,7 +1036,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         lan=args.lan,
         token=os.environ.get("WEB_ADMIN_TOKEN") or None,
     )
-    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut(), "fx_kind": app.fx_kind(), "purchases_path": app.purchases_path(), "uses_deck": app.uses_deck()}))
+    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut(), "fx_kind": app.fx_kind(), "purchases_path": app.purchases_path(), "uses_deck": app.uses_deck(), "tax_extra": app.tax_extra()}))
     try:
         serve_app(app, args.port, open_browser=not args.no_open)
     except OSError as exc:
