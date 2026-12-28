@@ -5,7 +5,7 @@ Cada fuente es un archivo bajado a `data/datasets/<fuente>/` y un importador que
 adelante sin tocar el resto: lo que cambia es el importador. Los archivos no se suben a git.
 
 DATASETS USADOS Y DÓNDE BAJARLOS
-    - Hugging Face, FronkonGames (automático, `datasets fetch`):
+    - Hugging Face, FronkonGames (automático, `datasets fetch`; el sync lo renueva una vez por mes):
       https://huggingface.co/datasets/FronkonGames/steam-games-dataset
     - Mendeley Data, «Steam Games Dataset : Player count history, Price history and data about games»
       (DOI 10.17632/ycy3sy3vj2.1; a mano desde el navegador, bloquea las descargas automáticas):
@@ -40,6 +40,7 @@ import io
 import re
 import subprocess
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -129,6 +130,27 @@ def _git_head(repo: Path) -> str | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return out.stdout.strip() or None
+
+
+CATALOG_MAX_AGE_DAYS = 30
+
+
+def refresh_catalog(store: Store, folder: Path, *, max_age_days: int = CATALOG_MAX_AGE_DAYS) -> str | None:
+    """Parte del sync diario: una vez por mes vuelve a bajar el catálogo de Hugging Face (~190 MB, lo actualizan seguido)
+    y lo reimporta. La edad es la del archivo bajado. Si el catálogo nunca se bajó lo salta (la primera vez es
+    `datasets fetch`); si la descarga falla deja el archivo anterior intacto y avisa. Devuelve un texto o None."""
+    target = folder / "huggingface-fronkon" / "games.parquet"
+    if not target.exists():
+        return None
+    age = (time.time() - target.stat().st_mtime) / 86400
+    if age < max_age_days:
+        return None
+    try:
+        fetch_hf(folder, force=True)  # baja a un .part y recién ahí reemplaza: un corte no pisa el archivo bueno
+    except Exception as exc:  # red, disco, HTTP: una fuente opcional no tira abajo el sync
+        return f"Catálogo de Hugging Face: no pude actualizarlo ({exc}); sigo con el de hace {age:.0f} días."
+    games = import_fronkon(store, target)
+    return f"Catálogo de Hugging Face: actualizado (el anterior era de hace {age:.0f} días), {games:,} juegos."
 
 
 def refresh_steamcozy(store: Store, folder: Path) -> str | None:

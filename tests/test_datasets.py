@@ -190,3 +190,30 @@ def test_refresh_steamcozy_skips_without_clone_and_imports_once(tmp_path, monkey
     monkeypatch.setattr(datasets, "fetch_steamcozy", boom)
     assert "no pude actualizarlo (sin red)" in datasets.refresh_steamcozy(store, folder)  # no rompe el sync
     store.close()
+
+
+def test_refresh_catalog_only_when_the_file_is_a_month_old(tmp_path, monkeypatch):
+    import os
+    import time
+
+    folder = tmp_path / "datasets"
+    store = Store(tmp_path / "x.duckdb")
+    assert datasets.refresh_catalog(store, folder) is None  # nunca se bajó: la primera vez es `datasets fetch`
+    target = folder / "huggingface-fronkon" / "games.parquet"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"x")
+    calls = []
+    monkeypatch.setattr(datasets, "fetch_hf", lambda f, force=False: calls.append(force) or target)
+    monkeypatch.setattr(datasets, "import_fronkon", lambda s, p: 1234)
+    assert datasets.refresh_catalog(store, folder) is None and not calls  # de hoy: no baja nada
+    old = time.time() - 40 * 86400
+    os.utime(target, (old, old))
+    message = datasets.refresh_catalog(store, folder)
+    assert calls == [True] and "1,234 juegos" in message and "40 días" in message
+
+    def boom(f, force=False):
+        raise OSError("sin red")
+
+    monkeypatch.setattr(datasets, "fetch_hf", boom)
+    assert "no pude actualizarlo (sin red)" in datasets.refresh_catalog(store, folder)  # no rompe el sync
+    store.close()

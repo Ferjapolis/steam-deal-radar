@@ -112,7 +112,7 @@ Los datasets son de terceros y cada uno tiene su propia licencia: revisala en la
 
 Los archivos van en `data/datasets/<fuente>/` (junto a la base; git la ignora). `datasets import` se puede repetir sin duplicar nada: cada fuente borra sus filas y las vuelve a escribir, y una fuente sin archivo se informa como «sin importar» sin tocar lo ya cargado. El formato exacto que espera cada importador está comentado en [datasets.py](../src/deal_radar/datasets.py).
 
-**1. Hugging Face (automática).** Catálogo de FronkonGames de ~124.000 juegos: fecha de salida, precio de lista, dueños estimados, Metacritic, reseñas, horas promedio y géneros.
+**1. Hugging Face (automática).** Catálogo de FronkonGames de ~124.000 juegos: fecha de salida, precio de lista, dueños estimados, Metacritic, reseñas, horas promedio y géneros. Se actualiza seguido en origen, así que el `sync` (y el sync diario) lo vuelve a bajar y reimportar **una vez por mes**, contando desde la fecha del archivo bajado. Si nunca lo bajaste con `datasets fetch` lo salta; la descarga va a un archivo `.part` y recién al terminar reemplaza al anterior, así que un corte no lo daña; y si falla, avisa y el sync sigue con el catálogo que ya tenías.
 
 ```bash
 uv run deal-radar datasets fetch     # baja games.parquet (~190 MB) a data/datasets/huggingface-fronkon/

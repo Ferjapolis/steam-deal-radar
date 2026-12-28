@@ -71,7 +71,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
                 _sync_details(store, http, settings.country, now, force=args.full)
                 _sync_dlc(store, http, settings.country, now, force=args.full)
                 _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
-                _sync_steamcozy(store, settings)
+                _sync_datasets(store, settings)
                 return 0
 
             itad = ItadClient(settings.itad_api_key, http)
@@ -114,7 +114,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             _sync_details(store, http, settings.country, now, force=args.full)
             _sync_dlc(store, http, settings.country, now, force=args.full)
             _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
-        _sync_steamcozy(store, settings)
+        _sync_datasets(store, settings)
         return 0
     finally:
         store.close()
@@ -468,17 +468,20 @@ def _sync_ggdeals(store: Store, http: httpx.Client, key: str, appids: list[int],
         )
 
 
-def _sync_steamcozy(store: Store, settings: Settings) -> None:
-    """Mantiene al día los mínimos de SteamCozy: `git pull` y, si hay corridas nuevas, reimporta (~1 minuto)."""
+def _sync_datasets(store: Store, settings: Settings) -> None:
+    """Mantiene al día los datasets públicos ya bajados: SteamCozy en cada sync y el catálogo de Hugging Face una vez por mes."""
     from . import datasets as ds
 
-    try:
-        with console.status("Actualizando SteamCozy..."):
-            message = ds.refresh_steamcozy(store, ds.datasets_dir(settings.db_path))
-    except Exception as exc:  # una fuente opcional no puede tirar abajo el sync
-        message = f"SteamCozy: falló ({exc})."
-    if message:
-        console.print(f"[dim]{message}[/]" if "no pude" not in message and "falló" not in message else f"[yellow]{message}[/]")
+    folder = ds.datasets_dir(settings.db_path)
+    for name, refresh in (("SteamCozy", ds.refresh_steamcozy), ("Catálogo de Hugging Face", ds.refresh_catalog)):
+        try:
+            with console.status(f"Actualizando {name}..."):
+                message = refresh(store, folder)
+        except Exception as exc:  # una fuente opcional no puede tirar abajo el sync
+            message = f"{name}: falló ({exc})."
+        if message:
+            warn = "no pude" in message or "falló" in message
+            console.print(f"[yellow]{message}[/]" if warn else f"[dim]{message}[/]")
 
 
 def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:
