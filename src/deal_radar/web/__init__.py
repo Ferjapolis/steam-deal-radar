@@ -38,8 +38,12 @@ def build_site(
     fx: dict | None = None,
     purchases: dict | None = None,
     catalog: dict[int, dict] | None = None,
+    dlc: dict[int, dict] | None = None,
 ) -> Path:
     counts = Counter(r.verdict for r in reports)
+    dlc = dlc or {}
+    full = details
+    details = {a: {k: v for k, v in (d or {}).items() if k != "dlc"} if d else d for a, d in details.items()}  # la lista de ids no la usa la página
     data = {
         "generated_on": f"{today:%d/%m/%Y}",
         "min_cut": min_cut,
@@ -52,7 +56,7 @@ def build_site(
         "achievements": achievements,
         "fx": fx,
         "purchases": purchases,
-        "library": _library_json(playtime, details, reviews or {}, shops or {}, family, library_prices or {}, reports),
+        "library": _library_json(playtime, details, reviews or {}, shops or {}, family, library_prices or {}, reports, dlc),
         "games": [
             {
                 "appid": r.appid,
@@ -64,6 +68,8 @@ def build_site(
                 "current_price": r.current_price,
                 "current_cut": r.current_cut,
                 "details": details.get(r.appid) or None,
+                "dlc": dlc.get(r.appid),
+                "dlc_of": _dlc_of(full.get(r.appid), full),
                 "reviews": (reviews or {}).get(r.appid) or None,
                 "shops": _shops_json((shops or {}).get(r.appid), r.current_price),
                 "catalog": _catalog_json((catalog or {}).get(r.appid), r.current_price, today),
@@ -79,11 +85,12 @@ def build_site(
     return out_dir
 
 
-def _library_json(playtime, details, reviews, shops, family, prices, reports) -> list[dict]:
+def _library_json(playtime, details, reviews, shops, family, prices, reports, dlc=None) -> list[dict]:
     """El banco de juegos: cada juego de las bibliotecas con la misma forma que los de la wishlist,
     así la web usa una sola tarjeta y cruza fichas, precios y quién lo desea."""
     if not playtime:
         return []
+    dlc = dlc or {}
     wished = {r.appid: r for r in reports}
     out = []
     for g in playtime.pop("library", []):
@@ -106,6 +113,8 @@ def _library_json(playtime, details, reviews, shops, family, prices, reports) ->
             "current_price": r.current_price if r else (point.price if point else None),
             "current_cut": r.current_cut if r else (point.cut if point else 0),
             "details": d,
+            "dlc": dlc.get(appid),
+            "dlc_of": _dlc_of(d, details),
             "reviews": reviews.get(appid) or None,
             "shops": _shops_json(shops.get(appid), r.current_price if r else (point.price if point else None)),
             "family": fam,
@@ -113,6 +122,14 @@ def _library_json(playtime, details, reviews, shops, family, prices, reports) ->
             "wished": bool(fam["wanted_by"]),
         })
     return out
+
+
+def _dlc_of(d: dict | None, details: dict[int, dict]) -> dict | None:
+    """Si el juego es un DLC, de cuál: `{appid, title}` del juego base."""
+    full = (d or {}).get("fullgame")
+    if not d or d.get("type") != "dlc" or not full:
+        return None
+    return {"appid": full["appid"], "title": (details.get(full["appid"]) or {}).get("name") or full.get("name")}
 
 
 def _at_low(r) -> bool:

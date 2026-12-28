@@ -28,6 +28,7 @@ from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
 from .ggdeals import BATCH as GGDEALS_BATCH, GGDealsError, fetch_batch as fetch_ggdeals_batch
 from .db import Store, snapshot_key
+from .dlc import annotate_games, build_dlc_map
 from . import http as http_mod
 from .http import make_client
 from .itad import ItadClient
@@ -38,6 +39,7 @@ from .steam import (
     WishlistUnavailable,
     fetch_app_info,
     fetch_details,
+    fetch_names,
     fetch_owned_games,
     fetch_prices,
     fetch_reviews,
@@ -67,6 +69,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             if not settings.itad_api_key:
                 _sync_store_prices(store, http, settings.country, now, force=args.full)
                 _sync_details(store, http, settings.country, now, force=args.full)
+                _sync_dlc(store, http, settings.country, now, force=args.full)
                 _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
                 return 0
 
@@ -108,6 +111,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             console.print(f"[yellow]{missing} juego(s) no se encontraron en IsThereAnyDeal.[/]")
         with make_client() as http:
             _sync_details(store, http, settings.country, now, force=args.full)
+            _sync_dlc(store, http, settings.country, now, force=args.full)
             _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
         return 0
     finally:
@@ -227,6 +231,7 @@ def _sync_store_prices(store: Store, http: httpx.Client, country: str, now: date
 
 
 CATALOG_DETAILS_PER_SYNC = 150  # fichas de juegos que solo están en bibliotecas, por sync
+DLC_REFRESH_PER_SYNC = 150  # fichas viejas que se piden de nuevo para traer su lista de DLC, por sync
 
 
 def _catalog_appids(store: Store) -> list[int]:
@@ -261,6 +266,11 @@ def _sync_details(store: Store, http: httpx.Client, country: str, now: datetime,
     titled = {g.appid: g.title for g in wishlist}
     rest = [a for a in _catalog_appids(store) if a not in titled and a not in known]
     pending += rest[:CATALOG_DETAILS_PER_SYNC]  # la biblioteca se completa en varios syncs
+    # las fichas guardadas antes de que existiera la lista de DLC se vuelven a pedir de a poco (bibliotecas primero)
+    owned = [a for lib in store.member_libraries().values() for a in sorted(lib)]
+    legacy = [a for a in dict.fromkeys(owned + [g.appid for g in wishlist])
+              if known.get(a) and "dlc" not in known[a] and a not in pending]
+    pending += legacy[:DLC_REFRESH_PER_SYNC]
     if not pending:
         return
     saved = 0
@@ -282,6 +292,33 @@ def _sync_details(store: Store, http: httpx.Client, country: str, now: datetime,
         f"Fichas actualizadas: [bold]{saved}[/] de {len(pending)}"
         + (f" ({left} juegos de bibliotecas pendientes para el próximo sync)." if left > 0 else ".")
     )
+
+
+DLC_NAMES = "dlc_names"  # external_data: nombre en inglés de cada DLC y de qué juego es
+
+
+def _sync_dlc(store: Store, http: httpx.Client, country: str, now: datetime, force: bool = False) -> None:
+    """Nombre (en inglés, como los pone el historial de compras) de los DLC que listan las fichas de los juegos.
+    Solo se piden los que todavía no se conocen; los que Steam ya no vende quedan anotados sin nombre."""
+    parents = {child: base for base, d in store.details().items() for child in (d or {}).get("dlc") or []}
+    known = store.external(DLC_NAMES)
+    pending = [a for a in parents if force or a not in known]
+    if not pending:
+        return
+    saved = 0
+    with console.status("Bajando nombres de DLC...") as status:
+        for i in range(0, len(pending), INFO_BATCH):
+            batch = pending[i : i + INFO_BATCH]
+            status.update(f"DLC {i + len(batch)}/{len(pending)}")
+            try:
+                names = fetch_names(http, batch, country)
+            except httpx.HTTPError:
+                console.print("[yellow]Steam cortó las consultas; los DLC que faltan se piden en el próximo sync.[/]")
+                break
+            for appid in batch:
+                store.save_external(appid, DLC_NAMES, {"name": names.get(appid), "parent": parents[appid]}, now)
+            saved += len(batch)
+    console.print(f"Nombres de DLC: [bold]{saved}[/] de {len(pending)} ({len(parents) - len(pending)} ya estaban).")
 
 
 REVIEWS_MAX_AGE = timedelta(days=7)
@@ -689,6 +726,10 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         catalog = store.catalog_for([r.appid for r in reports])
         achievements = _achievements(store, reports, library_prices, settings)
         purchases = _purchases_payload(store, settings, getattr(args, "purchases_path", ""), getattr(args, "fx_kind", None))
+        names = {a: d.get("name") for a, (d, _) in store.external(DLC_NAMES).items()}
+        base_titles = {**store.titles(), **{a: d["name"] for a, d in details.items() if d and d.get("name")}}
+        owned_appids = {a for lib in store.member_libraries().values() for a in lib}
+        dlc = annotate_games((purchases or {}).get("games") or [], build_dlc_map(details, names), base_titles, owned_appids)
     finally:
         store.close()
     rates, fetched_at = get_rates(settings.db_path.parent / "fx.json", utcnow(), make_client)
@@ -708,6 +749,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         achievements=achievements,
         fx=fx,
         purchases=purchases,
+        dlc=dlc,
         catalog=catalog,
         today=today,
         min_cut=args.min_cut,

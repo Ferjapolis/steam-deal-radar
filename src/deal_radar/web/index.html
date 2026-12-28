@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Steam Deal Radar</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><polygon points='6,56 58,56 32,8' fill='%23f28c00' stroke='%2312141f' stroke-width='5' stroke-linejoin='round'/><circle cx='26' cy='40' r='4.6' fill='%2312141f'/><circle cx='38' cy='50' r='4.6' fill='%2312141f'/><path d='M40,33 L24,54' stroke='%2312141f' stroke-width='4.4' stroke-linecap='round'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Anton&family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap">
@@ -75,6 +76,8 @@
   table.t { border-collapse: collapse; font-size: .8rem; width: 100%; }
   table.t th, table.t td { text-align: left; padding: 3px 10px 3px 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
   .scroll { max-height: 220px; overflow: auto; }
+  tr.dlc-row td { background: var(--panel); }
+  tr.dlc-row td:first-child { padding-left: 22px; }
   h4 { margin: 14px 0 4px; }
   .badges { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; margin-top: 12px; }
   .badge { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
@@ -109,9 +112,20 @@
 
   .hero { position: relative; overflow: hidden; background: var(--hero); border-bottom: 2px solid var(--ink); padding: 22px 0 26px; }
   .hero .inner { position: relative; z-index: 1; }
-  .circle { position: absolute; top: -60px; right: clamp(-140px, 3vw, 90px); width: min(40vw, 380px); aspect-ratio: 1; border-radius: 50%; background: var(--peach); }
-  .barcode { position: absolute; top: 22px; right: clamp(12px, 2.5vw, 40px); width: 96px; height: 26px; z-index: 1;
-    background: repeating-linear-gradient(90deg, var(--ink) 0 2px, transparent 2px 4px, var(--ink) 4px 5px, transparent 5px 8px); }
+  .hero-badges { position: absolute; top: 18px; right: clamp(12px, 2.5vw, 40px); width: clamp(190px, 26vw, 360px); z-index: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; user-select: none; }
+  .hero-badges svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .hero-badges .tri { fill: #f28c00; stroke: none; }
+  .hero-badges .tri-line { fill: none; stroke: var(--ink); stroke-width: 7; stroke-linejoin: round; }
+  .bk { fill: var(--ink); }
+  .bkl { fill: none; stroke: var(--ink); stroke-linecap: round; stroke-linejoin: round; }
+  .bo { fill: #f28c00; }
+  .bol { stroke: #f28c00; stroke-linecap: round; fill: none; }
+  .hero-badges .num { font: 700 9px var(--mono); fill: var(--ink); text-anchor: middle; }
+  .hero-badges .strip.spin { filter: url(#vblur); }
+  .hero-badges.win .tri { animation: jackpot .34s steps(1) 6; }
+  @keyframes jackpot { 50% { fill: #ffd23f; } }
+  @media (max-width: 560px) { .hero-badges { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .hero-badges.win .tri { animation: none; } }
   .kicker { font: 700 .72rem/1.4 var(--mono); letter-spacing: .14em; text-transform: uppercase; margin: 0 0 14px; padding-left: 10px; border-left: 3px solid var(--ink); max-width: 46ch; }
   .hero h1 { font-size: clamp(2.6rem, 6.4vw, 5rem); line-height: .93; margin: 0; max-width: 12ch; }
   .dot-pink { color: var(--pink); }
@@ -132,6 +146,7 @@
   .navgroup:last-child { border-right: 0; margin: 0 0 0 auto; padding-right: 0; }
   nav button { flex: none; white-space: nowrap; }
   .tscroll { max-width: 100%; overflow-x: auto; }
+  .bars + .tscroll, .bars + p { margin-top: 12px; }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 0 14px; align-items: start; }
   .radar { display: block; width: 100%; max-width: 560px; margin: 0 auto; touch-action: pan-y; }
   .radar .ring, .radar .spoke { fill: none; stroke: var(--line); stroke-width: 1; }
@@ -148,6 +163,16 @@
   .heat .hc { display: flex; align-items: center; justify-content: center; min-height: 30px; font: 700 .76rem var(--mono); font-variant-numeric: tabular-nums; border: 1px solid var(--line); }
   .heat .hc.zero { color: var(--muted); font-weight: 400; }
   .heat .tot { background: none; border: 0; justify-content: flex-end; font-weight: 400; color: var(--muted); white-space: nowrap; }
+  .heat .sw { display: inline-block; width: 8px; height: 8px; margin-right: 4px; }
+  .seg-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: 0 0 8px; }
+  .seg { display: flex; max-width: 100%; overflow-x: auto; }
+  .seg button { flex: none; white-space: nowrap; padding: 7px 16px; margin-left: -2px; font: 700 .74rem var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .seg button:first-child { margin-left: 0; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+  .seg-member { font: 700 .72rem var(--mono); letter-spacing: .08em; text-transform: uppercase; display: flex; align-items: center; gap: 8px; }
+  .scatter { display: block; width: 100%; max-width: 760px; margin: 6px auto 0; touch-action: pan-y; }
+  .scatter .qlabel { fill: var(--muted); font: 700 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+  .scatter .med { stroke: var(--muted); stroke-dasharray: 4 4; stroke-width: 1; }
   .heatctl { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 6px 0; }
   .heatscale { display: flex; align-items: center; gap: 8px; font: 400 .72rem var(--mono); color: var(--muted); margin-top: 8px; }
   .heatscale i { width: 120px; height: 10px; border: 1px solid var(--line); background: linear-gradient(90deg, color-mix(in srgb, var(--heat) 10%, var(--card)), var(--heat)); }
@@ -295,14 +320,60 @@
   footer b { font: 400 1.2rem var(--display); text-transform: uppercase; }
   footer a { text-decoration: underline 2px var(--pink); }
 
-  @media (max-width: 600px) { .circle { width: 70vw; top: -30px; } .barcode { display: none; } .strip i { display: none; } nav button { padding: 8px 10px 6px; font-size: .7rem; } }
+  @media (max-width: 600px) { .strip i { display: none; } nav button { padding: 8px 10px 6px; font-size: .7rem; } }
   @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
 </head>
 <body>
 <header class="hero">
-  <span class="circle" aria-hidden="true"></span>
-  <span class="barcode" aria-hidden="true"></span>
+  <div class="hero-badges" aria-hidden="true" title="Tirar de la palanca">
+    <svg viewBox="0 0 344 124" focusable="false">
+      <defs>
+        <filter id="vblur" x="-30%" y="-10%" width="160%" height="120%"><feGaussianBlur stdDeviation="0 1.8"/></filter>
+        <clipPath id="bclip1"><polygon points="10,106 110,106 60,19"/></clipPath>
+        <clipPath id="bclip2"><polygon points="122,19 222,19 172,106"/></clipPath>
+        <clipPath id="bclip3"><polygon points="234,106 334,106 284,19"/></clipPath>
+        <!-- iconos (caja de -19 a 19) -->
+        <g id="ic-ctrl"><g transform="scale(.64) translate(0 -4)">
+          <path class="bk" d="M-18,-9 H18 C27,-9 31,2 29,11 C28,16 22,17 19,12 L13,5 H-13 L-19,12 C-22,17 -28,16 -29,11 C-31,2 -27,-9 -18,-9 Z"/>
+          <path class="bol" d="M-17,-3 V5 M-21,1 H-13" stroke-width="3"/>
+          <circle class="bo" cx="15" cy="-2" r="2.6"/><circle class="bo" cx="21" cy="3" r="2.6"/></g></g>
+        <g id="ic-tag">
+          <path class="bk" d="M-19,-13 H5 L19,0 L5,13 H-19 Z"/>
+          <circle class="bo" cx="-12" cy="0" r="2.6"/>
+          <circle class="bo" cx="-3" cy="-4.5" r="2.3"/><circle class="bo" cx="6" cy="4.5" r="2.3"/>
+          <path class="bol" d="M7,-6 L-4,6" stroke-width="2.2"/></g>
+        <g id="ic-heart"><g transform="scale(1.05) translate(0 .5)">
+          <path class="bk" d="M0,13 C-20,0 -17,-14 -7,-14 C-3,-14 0,-11 0,-8 C0,-11 3,-14 7,-14 C17,-14 20,0 0,13 Z"/>
+          <path class="bol" d="M-9,-8 C-11,-6 -11,-3 -9,0" stroke-width="2.2"/></g></g>
+        <g id="ic-gift">
+          <path class="bk" d="M-18,-9 H18 V-2 H-18 Z M-15,-2 H15 V16 H-15 Z"/>
+          <path class="bol" d="M0,-9 V16" stroke-width="4"/>
+          <path class="bkl" d="M0,-9 C-9,-19 -17,-11 -8,-9 M0,-9 C9,-19 17,-11 8,-9" stroke-width="3"/></g>
+        <g id="ic-trophy">
+          <path class="bk" d="M-10,-16 H10 V-3 C10,5 5,8 0,8 C-5,8 -10,5 -10,-3 Z M-2,8 H2 V14 H-2 Z M-9,14 H9 V18 H-9 Z"/>
+          <path class="bkl" d="M-10,-12 H-16 C-16,-3 -12,0 -9,0 M10,-12 H16 C16,-3 12,0 9,0" stroke-width="3"/></g>
+        <g id="ic-cart">
+          <path class="bkl" d="M-19,-14 H-12 L-8,6 H12 L16,-6 H-10" stroke-width="4"/>
+          <circle class="bk" cx="-5" cy="13" r="3.6"/><circle class="bk" cx="10" cy="13" r="3.6"/></g>
+        <g id="ic-star"><polygon class="bk" points="0,-19 4.7,-6.5 18.1,-5.9 7.6,2.5 11.2,15.4 0,8 -11.2,15.4 -7.6,2.5 -18.1,-5.9 -4.7,-6.5"/></g>
+      </defs>
+      <polygon class="tri" points="10,106 110,106 60,19"/>
+      <g clip-path="url(#bclip1)"><g class="reel" data-icon="ctrl" transform="translate(60 78) scale(1.15)"><g class="strip"><use href="#ic-ctrl"/></g></g></g>
+      <polygon class="tri-line" points="10,106 110,106 60,19"/>
+      <text class="num" x="60" y="44">1</text>
+
+      <polygon class="tri" points="122,19 222,19 172,106"/>
+      <g clip-path="url(#bclip2)"><g class="reel" data-icon="tag" transform="translate(172 48) scale(1.15)"><g class="strip"><use href="#ic-tag"/></g></g></g>
+      <polygon class="tri-line" points="122,19 222,19 172,106"/>
+      <text class="num" x="172" y="87">2</text>
+
+      <polygon class="tri" points="234,106 334,106 284,19"/>
+      <g clip-path="url(#bclip3)"><g class="reel" data-icon="heart" transform="translate(284 78) scale(1.15)"><g class="strip"><use href="#ic-heart"/></g></g></g>
+      <polygon class="tri-line" points="234,106 334,106 284,19"/>
+      <text class="num" x="284" y="44">3</text>
+    </svg>
+  </div>
   <div class="inner">
     <p class="kicker">Radar de ofertas · wishlists y bibliotecas del grupo familiar</p>
     <h1>Steam Deal<br>Radar<span class="dot-pink">.</span></h1>
@@ -330,6 +401,7 @@
         </select>
         <select id="member" aria-label="Integrante" title="Muestra lo que desea este integrante"></select>
         <label class="check"><input type="checkbox" id="hide-owned"> Ocultar los ya cubiertos (no hace falta comprarlos)</label>
+        <label class="check"><input type="checkbox" id="hide-dlc"> Ocultar DLC</label>
       </div>
     </aside>
     <div class="list-col">
@@ -363,6 +435,7 @@
         <label class="check"><input type="checkbox" id="lib-unplayed"> Solo sin jugar</label>
         <label class="check"><input type="checkbox" id="lib-sale"> En oferta hoy</label>
         <label class="check"><input type="checkbox" id="lib-wished"> También en deseos</label>
+        <label class="check"><input type="checkbox" id="lib-hide-dlc"> Ocultar DLC</label>
       </div>
     </aside>
     <div class="list-col">
@@ -389,14 +462,22 @@
     <div id="wants-body"></div>
   </section>
   <section id="view-history" hidden>
-    <div id="cross"></div>
-    <div class="chart">
-      <h3>Qué cambió entre dos fechas</h3>
-      <p class="muted" id="compare-hint"></p>
-      <select id="compare-from" aria-label="Comparar desde"></select>
-      <div id="compare-body"></div>
-    <div id="charts"></div>
-    <div class="cols" id="lists"></div>
+    <div class="seg-row">
+      <div class="seg" id="an-tabs" role="tablist" aria-label="Tipo de análisis"></div>
+      <label class="seg-member" id="an-member-wrap" hidden>Integrante <select id="an-member" aria-label="Integrante"></select></label>
+    </div>
+    <div id="an-profile"></div>
+    <div id="an-buy" hidden></div>
+    <div id="an-wish" hidden></div>
+    <div id="an-evo" hidden>
+      <div class="chart">
+        <h3>Qué cambió entre dos fechas</h3>
+        <p class="muted" id="compare-hint"></p>
+        <select id="compare-from" aria-label="Comparar desde"></select>
+        <div id="compare-body"></div>
+      </div>
+      <div id="charts"></div>
+      <div class="cols" id="lists"></div>
     </div>
   </section>
 </main>
@@ -458,6 +539,26 @@
     select.value = selectedMember;
     select.onchange = () => setMember(select.value);
     memberSelects.push(select);
+  }
+  // "Ocultar DLC": lo comparten Juegos, Biblioteca y la tabla de Compras
+  let hideDlc = false;
+  const dlcToggles = [];
+  function bindDlc(id) {
+    const box = $(id);
+    box.checked = hideDlc;
+    box.onchange = () => setHideDlc(box.checked);
+    dlcToggles.push(box);
+  }
+  function setHideDlc(on) {
+    hideDlc = on;
+    for (const box of dlcToggles) if (box.isConnected) box.checked = on;
+    renderList();
+    buildLibrary();
+    for (const [panel, list] of [["games", data.games], ["lib", data.library ?? []]]) {  // el detalle abierto se vuelve a dibujar
+      const game = selected[panel] != null && list.find((g) => g.appid === selected[panel]);
+      if (game) renderDetail(game, panel);
+    }
+    VIEWS.find((v) => v.id === currentView)?.build?.();
   }
   function setMember(name) {
     selectedMember = name;
@@ -637,7 +738,34 @@
       const label = f.coverage === "covered" ? `Cubierto por ${owners}` : `Lo tiene ${owners}`;
       box.append(el("span", label, f.coverage === "multiplayer" || f.coverage === "no_sharing" ? "chip saga" : "chip owned"));
     }
+    if (!hideDlc) {
+      if (game.dlc_of) box.append(el("span", `DLC de ${game.dlc_of.title ?? "otro juego"}`, "chip saga"));
+      const bought = dlcBought(game);
+      if (bought.length) box.append(el("span", `DLC: ${bought.length} de ${game.dlc.total}`, "chip owned"));
+    }
     return box;
+  }
+  /** DLC de un juego que alguien del grupo compró (con quién y cuándo). */
+  const dlcBought = (game) => (game.dlc?.owned ?? []).filter((x) => Object.keys(x.members).length);
+
+  /** Bajo el juego base: los DLC que compró el grupo, y cuántos quedan. */
+  function dlcSection(game) {
+    if (hideDlc) return [];
+    const nodes = [];
+    if (game.dlc_of) nodes.push(el("p", `Es un DLC de ${game.dlc_of.title ?? "otro juego"}.`, "muted"));
+    const owned = dlcBought(game);
+    if (!game.dlc) return nodes;
+    nodes.push(el("h4", `DLC · ${owned.length} comprado${owned.length === 1 ? "" : "s"} de ${game.dlc.total}`));
+    const rows = [];
+    for (const x of owned)
+      for (const [who, m] of Object.entries(x.members)) {
+        const what = m.gift_from ? `🎁 de ${m.gift_from}` : m.refunded && !(m.paid > 0.005) ? "reembolsado" : `${money(m.paid, m.currency)}${m.refunded ? " (con reembolso)" : ""}`;
+        rows.push([x.title, who, what, fmtDate(m.day)]);
+      }
+    if (rows.length) nodes.push(table(["DLC", "Quién", "Pagó", "Cuándo"], rows));
+    const withHistory = (data.purchases?.order ?? []).filter((n) => n !== "Todos");
+    nodes.push(el("p", `${game.dlc.total - owned.length} DLC sin comprar por el grupo. Solo se ven las compras de quienes cargaron su historial${withHistory.length ? ` (${withHistory.join(", ")})` : ""}.`, "muted"));
+    return nodes;
   }
 
   const selected = { games: null, lib: null };
@@ -717,6 +845,7 @@
     }
     if (game.reviews || game.shops || game.catalog) nodes.push(market(game));
     if (game.family) nodes.push(familyChips(game.family));
+    nodes.push(...dlcSection(game));
     if (d) {
       const genres = el("div");
       for (const genre of d.genres) genres.append(el("span", genre, "chip"));
@@ -755,6 +884,7 @@
       (!genre || g.details?.genres.includes(genre)) &&
       (!category || g.details?.categories.includes(category)) &&
       (!member || g.family?.wanted_by.includes(member)) &&
+      (!hideDlc || !g.dlc_of) &&
       (!hideOwned || !isCovered(g)));
     if ($("sort").value === "value")
       games = [...games].sort((a, b) => (a.catalog?.per_hour ?? Infinity) - (b.catalog?.per_hour ?? Infinity));  // los sin dato, al final
@@ -1067,6 +1197,43 @@
     return card;
   }
 
+  /** Cuadrícula de calor filas × columnas: el color sale de `ratio(valor, columna)` (0 a 1). */
+  function heatGrid({ rows, cols, value, cell, ratio, tipOf, total }) {
+    const grid = el("div", "", "heat");
+    grid.style.gridTemplateColumns = `minmax(110px, 1.3fr) repeat(${cols.length}, minmax(52px, 1fr))${total ? " 84px" : ""}`;
+    grid.append(el("div"));
+    for (const c of cols) {
+      const h = el("div", "", "hh");
+      if (c.color) { const sw = el("span", "", "sw"); sw.style.background = c.color; h.append(sw); }
+      h.append(c.label);
+      h.title = c.label;
+      grid.append(h);
+    }
+    if (total) grid.append(el("div", "Total", "hh"));
+    for (const r of rows) {
+      const label = el("div", r.label, "rl");
+      label.title = r.label;
+      grid.append(label);
+      for (const c of cols) {
+        const v = value(r.key, c.key), rt = v > 0 ? ratio(v, c.key) : 0;
+        const node = el("div", v ? cell(v) : "·", v ? "hc" : "hc zero");
+        if (v > 0) {
+          node.style.background = `color-mix(in srgb, var(--heat) ${Math.round(10 + 90 * Math.sqrt(Math.min(rt, 1)))}%, var(--card))`;
+          node.style.color = rt > 0.4 ? "#fff" : "var(--text)";
+        }
+        if (tipOf) {
+          node.onpointerenter = node.onpointermove = (event) => showTip(event, tipOf(r, c, v));
+          node.onpointerleave = hideTip;
+        }
+        grid.append(node);
+      }
+      if (total) grid.append(el("div", total(r), "hc tot"));
+    }
+    const box = el("div", "", "heatbox");
+    box.append(grid);
+    return box;
+  }
+
   /** Integrante × género (o categoría): cuánto se juega, se tiene o se desea de cada uno. */
   function buildHeatmap() {
     const hasLib = (data.library ?? []).length > 0 && data.playtime?.has, hasWish = Boolean(data.family);
@@ -1117,44 +1284,21 @@
       const colMax = Object.fromEntries(cols.map((n) => [n, Math.max(...rows.map(([, r]) => r[n] ?? 0), 1e-9)]));
       const max = Math.max(...Object.values(colMax));
       const fmt = measure === "hours" ? fmtH : (v) => num(v);
-      const grid = el("div", "", "heat");
-      grid.style.gridTemplateColumns = `minmax(110px, 1.3fr) repeat(${cols.length}, minmax(52px, 1fr)) 84px`;
-      grid.append(el("div"));
-      for (const who of cols) {
-        const h = el("div", "", "hh");
-        const sw = el("span", "", "sw");
-        sw.style.background = colorOf(who);
-        h.append(sw, who);
-        h.title = who;
-        grid.append(h);
-      }
-      grid.append(el("div", "Total", "hh"));
-      for (const [key, r] of rows) {
-        const label = el("div", key, "rl");
-        label.title = key;
-        grid.append(label);
-        for (const who of cols) {
-          const v = r[who] ?? 0, ratio = v / (perMember.checked ? colMax[who] : max);
-          const cell = el("div", v ? (measure === "hours" ? num(Math.round(v)) : num(v)) : "·", v ? "hc" : "hc zero");
-          if (v) {
-            cell.style.background = `color-mix(in srgb, var(--heat) ${Math.round(10 + 90 * Math.sqrt(ratio))}%, var(--card))`;
-            cell.style.color = ratio > 0.4 ? "#fff" : "var(--text)";
-          }
-          const show = (event) => showTip(event, [
-            el("div", `${who} · ${key}`, "muted"),
-            el("div", `${fmt(v)} · ${memberTotal[who] ? pct(v / memberTotal[who]) : "0%"} del total de ${who}`),
-          ]);
-          cell.onpointerenter = cell.onpointermove = show;
-          cell.onpointerleave = hideTip;
-          grid.append(cell);
-        }
-        grid.append(el("div", fmt(sum(r)), "hc tot"));
-      }
-      const box = el("div", "", "heatbox");
-      box.append(grid);
+      const grid = heatGrid({
+        rows: rows.map(([key]) => ({ key, label: key })),
+        cols: cols.map((n) => ({ key: n, label: n, color: colorOf(n) })),
+        value: (key, who) => cells.get(key)[who] ?? 0,
+        cell: (v) => (measure === "hours" ? num(Math.round(v)) : num(v)),
+        ratio: (v, who) => v / (perMember.checked ? colMax[who] : max),
+        tipOf: (r, c, v) => [
+          el("div", `${c.label} · ${r.label}`, "muted"),
+          el("div", `${fmt(v)} · ${memberTotal[c.key] ? pct(v / memberTotal[c.key]) : "0%"} del total de ${c.label}`),
+        ],
+        total: (r) => fmt(sum(cells.get(r.key))),
+      });
       const more = el("details");
       more.append(el("summary", "Ver como tabla"), table([by === "genre" ? "Género" : "Categoría", ...cols, "Total"], rows.map(([key, r]) => [key, ...cols.map((n) => (r[n] ? fmt(r[n]) : "—")), fmt(sum(r))])));
-      body.replaceChildren(box, more);
+      body.replaceChildren(grid, more);
       note.textContent = `Los 14 con más peso del grupo${common.size ? `; se omiten las categorías que casi todos tienen (${[...common].join(", ")})` : ""}. `
         + "Un juego con varios géneros o categorías suma en cada uno, por eso los porcentajes no suman 100%. "
         + (perMember.checked ? "El color compara cada columna con su propio máximo." : "El color compara todas las celdas con el máximo de la tabla.");
@@ -1164,15 +1308,317 @@
     return card;
   }
 
-  let crossBuilt = false;
-  function buildCross() {
-    if (crossBuilt) return;
-    crossBuilt = true;
-    const cards = [buildRadar(), buildHeatmap()].filter(Boolean);
-    if (!cards.length) return;
-    const box = el("div", "", "pair");
-    box.append(...cards);
-    $("cross").replaceChildren(box);
+  // ---------- Datos compartidos por los análisis
+  const median = (xs) => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length ? (s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2) : 0; };
+  const total = (xs) => xs.reduce((a, b) => a + b, 0);
+  let gameIndex = null;
+  const gameOf = (appid) => (gameIndex ??= new Map([...(data.library ?? []), ...data.games].map((g) => [g.appid, g]))).get(appid);
+  /** Mínimo histórico conocido (tiendas oficiales; si no hay, el más bajo en cualquier tienda). */
+  const lowOf = (appid) => { const s = gameOf(appid)?.shops; return s?.official_low ?? s?.lowest_ever ?? null; };
+  const seasonOf = (day) => (data.history?.events ?? []).find((e) => day >= e.start && day <= e.end);
+  const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+  const noHistory = () => el("p", selectedMember && data.purchases && !data.purchases.views?.[selectedMember]
+    ? `${selectedMember} todavía no cargó su historial de compras (deal-radar import-purchases).`
+    : "Hace falta el historial de compras: en Ajustes poné la ruta del HTML o corré deal-radar import-purchases.", "muted");
+
+  /** Lo que cada integrante pagó de su bolsillo en USD: sin regalos recibidos ni reembolsos. */
+  function buyRows() {
+    const rows = [];
+    for (const g of data.purchases?.games ?? []) {
+      if (g.dlc_of) continue;  // las horas de un DLC se juegan en el juego base
+      for (const [who, m] of Object.entries(g.members)) {
+        if ((selectedMember && who !== selectedMember) || !(m.paid > 0.005) || m.gift_from || m.refunded || m.currency !== "USD") continue;
+        rows.push({ title: g.title, appid: g.appid, who, paid: m.paid, list: m.list, discount: m.discount, day: m.day, hours: m.hours });
+      }
+    }
+    return rows;
+  }
+  const byWho = (rows, valueOf = () => 1) => rows.reduce((acc, r) => { acc[r.who] = (acc[r.who] ?? 0) + valueOf(r); return acc; }, {});
+
+  /** Dispersión de lo pagado (escala log) contra las horas jugadas (log(1+h)), con las medianas y cuatro cuadrantes. */
+  function drawScatter(host, pts) {
+    const W = 640, H = 380, m = { l: 54, r: 16, t: 14, b: 46 };
+    const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "scatter", role: "img", "aria-label": "Dispersión de lo pagado contra las horas jugadas" });
+    const xLo = Math.log10(Math.max(0.5, Math.min(...pts.map((p) => p.paid)) * 0.8)), xHi = Math.log10(Math.max(...pts.map((p) => p.paid)) * 1.25);
+    const maxH = Math.max(...pts.map((p) => p.hours), 1), yHi = Math.log10(1 + maxH) * 1.06;
+    const px = (v) => m.l + ((Math.log10(Math.max(v, 0.5)) - xLo) / (xHi - xLo)) * (W - m.l - m.r);
+    const py = (h) => H - m.b - (Math.log10(1 + h) / yHi) * (H - m.t - m.b);
+    for (const v of [1, 2, 5, 10, 20, 50, 100, 200]) {
+      if (Math.log10(v) < xLo || Math.log10(v) > xHi) continue;
+      svg("line", { class: "grid", x1: px(v), x2: px(v), y1: m.t, y2: H - m.b }, root);
+      svg("text", { class: "axis", x: px(v), y: H - m.b + 16, "text-anchor": "middle" }, root).textContent = usd(v, 0);
+    }
+    for (const h of [0, 1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500]) {
+      if (h > maxH * 1.3) continue;
+      svg("line", { class: "grid", x1: m.l, x2: W - m.r, y1: py(h), y2: py(h) }, root);
+      svg("text", { class: "axis", x: m.l - 6, y: py(h) + 4, "text-anchor": "end" }, root).textContent = `${num(h)} h`;
+    }
+    svg("text", { class: "axis", x: (m.l + W - m.r) / 2, y: H - 6, "text-anchor": "middle" }, root).textContent = "Pagado (escala logarítmica)";
+    const mx = median(pts.map((p) => p.paid)), my = median(pts.map((p) => p.hours));
+    svg("line", { class: "med", x1: px(mx), x2: px(mx), y1: m.t, y2: H - m.b }, root);
+    svg("line", { class: "med", x1: m.l, x2: W - m.r, y1: py(my), y2: py(my) }, root);
+    for (const [label, x, y, anchor] of [["Joyas", m.l + 6, m.t + 12, "start"], ["Caros que se usan", W - m.r - 6, m.t + 12, "end"], ["Baratos sin usar", m.l + 6, H - m.b - 8, "start"], ["Malas compras", W - m.r - 6, H - m.b - 8, "end"]])
+      svg("text", { class: "qlabel", x, y, "text-anchor": anchor }, root).textContent = label;
+    for (const p of pts) {
+      const x = px(p.paid), y = py(p.hours);
+      svg("circle", { cx: x, cy: y, r: 5, fill: colorOf(p.who), "fill-opacity": 0.85, stroke: "var(--card)", "stroke-width": 1.5 }, root);
+      const hit = svg("circle", { cx: x, cy: y, r: 9, fill: "transparent" }, root);
+      hit.onpointerenter = hit.onpointermove = (event) => showTip(event, [
+        el("div", `${p.title}`, "muted"),
+        el("div", `${p.who} · pagó ${usd(p.paid)}${p.discount ? ` (−${p.discount}%)` : ""} · ${fmtH(p.hours)}${p.hours > 0.05 ? ` · ${usd(p.paid / p.hours)}/h` : ""}`),
+      ]);
+      hit.onpointerleave = hideTip;
+    }
+    host.replaceChildren(root);
+  }
+
+  // ---------- Análisis · Compras
+  function buildAnBuy(box) {
+    const root = data.purchases;
+    const all = root && !root.error ? buyRows() : [];
+    if (!all.length) { box.replaceChildren(noHistory()); return; }
+    const who = [...new Set(all.map((r) => r.who))];
+    const cards = [];
+
+    // 1. ¿Compramos bien? Lo pagado contra el mínimo histórico conocido
+    const priced = all.map((r) => ({ ...r, low: lowOf(r.appid) })).filter((r) => r.low);
+    if (priced.length) {
+      const buckets = [["En el mínimo (hasta +10%)", 1.1], ["Cerca (hasta +50%)", 1.5], ["Lejos (hasta ×2,5)", 2.5], ["Muy caro (más de ×2,5)", Infinity]];
+      const classOf = (r) => buckets.findIndex(([, limit]) => r.paid / r.low <= limit);
+      const near = priced.filter((r) => classOf(r) <= 1).length;
+      const extra = total(priced.map((r) => Math.max(0, r.paid - r.low)));
+      const rows = buckets.map(([label], i) => ({ title: label, by: byWho(priced.filter((r) => classOf(r) === i)) })).filter((r) => count(r));
+      const worst = [...priced].sort((a, b) => b.paid - b.low - (a.paid - a.low)).slice(0, 10);
+      cards.push(playCard("¿Compramos bien? Lo pagado contra el mínimo histórico",
+        tilesOf([`${priced.length} de ${all.length}`, "compras con mínimo histórico conocido"], [pct(near / priced.length), "en el mínimo o a menos de +50%"], [usd(extra), "pagado de más sobre el mínimo"]),
+        ...(who.length > 1 ? [legendOf(who)] : []), barChart(rows, count, String),
+        el("p", "El mínimo sale de GG.deals (tiendas oficiales) o, si falta, de CheapShark, y hoy solo se conoce para los juegos que se siguen en la web: por eso la muestra es parcial. Pagar menos que el mínimo anotado cuenta como «en el mínimo».", "muted"),
+        table(["Juego", "Quién", "Día", "Pagó", "Mínimo", "Veces"], worst.map((r) => [r.title, r.who, fmtDate(r.day), usd(r.paid), usd(r.low), `×${num(r.paid / r.low, 1)}`]))));
+    } else {
+      cards.push(playCard("¿Compramos bien? Lo pagado contra el mínimo histórico", el("p", "Todavía no hay compras de juegos con mínimo histórico conocido: aparecen a medida que los syncs traen precios de otras tiendas.", "muted")));
+    }
+
+    // 2. Valor por hora
+    const used = all.filter((r) => r.hours !== null);
+    if (used.length >= 3) {
+      const played = used.filter((r) => r.hours > 0.05);
+      const unplayed = used.filter((r) => r.hours <= 0.05);
+      const per = (rows) => (total(rows.map((r) => r.hours)) > 0 ? total(rows.map((r) => r.paid)) / total(rows.map((r) => r.hours)) : null);
+      const host = el("div", "", "plot");
+      const memberRows = who.map((n) => {
+        const mine = used.filter((r) => r.who === n), p = mine.filter((r) => r.hours > 0.05), u = mine.filter((r) => r.hours <= 0.05);
+        return [n, String(mine.length), usd(total(mine.map((r) => r.paid))), fmtH(total(mine.map((r) => r.hours))), per(p) === null ? "—" : `${usd(per(p))}/h`, `${u.length} · ${usd(total(u.map((r) => r.paid)))}`];
+      });
+      cards.push(playCard("Valor por hora: lo pagado contra lo jugado",
+        tilesOf([per(played) === null ? "—" : `${usd(per(played))}/h`, "costo por hora del grupo (solo lo jugado)"], [`${unplayed.length} · ${usd(total(unplayed.map((r) => r.paid)))}`, "compras sin jugar y lo que costaron"]),
+        ...(who.length > 1 ? [legendOf(who)] : []), host,
+        el("p", `Las líneas punteadas son las medianas (${usd(median(used.map((r) => r.paid)))} y ${fmtH(median(used.map((r) => r.hours)))}) y dividen los cuadrantes. Solo cuenta lo que el integrante pagó él mismo y todavía tiene en la biblioteca.`, "muted"),
+        table(["Integrante", "Compras", "Pagado", "Horas", "Por hora", "Sin jugar (n · costo)"], memberRows)));
+      drawScatter(host, used);
+    }
+
+    // 4. Calendario de ahorro
+    const dated = all.filter((r) => r.day && r.list > 0);
+    if (dated.length) {
+      const typeOf = (r) => seasonOf(r.day)?.name.replace(/\s\d{4}$/, "") ?? "Fuera de las ofertas estacionales";
+      const groups = new Map();
+      for (const r of dated) { const k = typeOf(r), g = groups.get(k) ?? []; g.push(r); groups.set(k, g); }
+      const stat = (rows) => [String(rows.length), usd(total(rows.map((r) => r.paid))), pct(1 - total(rows.map((r) => r.paid)) / total(rows.map((r) => r.list)))];
+      const seasonal = dated.filter((r) => seasonOf(r.day)), rest = dated.filter((r) => !seasonOf(r.day));
+      const months = MONTHS.map((label, i) => ({ title: label, by: byWho(all.filter((r) => r.day && Number(r.day.slice(5, 7)) === i + 1)) })).filter((r) => count(r));
+      const upcoming = (data.history?.events ?? []).filter((e) => e.end >= data.history.today).slice(0, 2);
+      cards.push(playCard("Calendario de ahorro: cuándo se compró y con qué descuento",
+        tilesOf(
+          [pct(seasonal.length / dated.length), "de las compras cayó en una oferta estacional"],
+          [seasonal.length ? pct(1 - total(seasonal.map((r) => r.paid)) / total(seasonal.map((r) => r.list))) : "—", "descuento medio en ofertas estacionales"],
+          [rest.length ? pct(1 - total(rest.map((r) => r.paid)) / total(rest.map((r) => r.list))) : "—", "descuento medio fuera de ellas"],
+        ),
+        table(["Oferta", "Compras", "Pagado", "Descuento medio"], [...groups].sort((a, b) => b[1].length - a[1].length).map(([k, rows]) => [k, ...stat(rows)])),
+        el("h4", "Compras por mes del año"), ...(who.length > 1 ? [legendOf(who)] : []), barChart(months, count, String),
+        ...(upcoming.length ? [el("p", `Próximas: ${upcoming.map((e) => `${e.name} (${fmtDate(e.start)}${e.estimated ? ", estimada" : ""})`).join(" y ")}.`, "muted")] : [])));
+    }
+
+    // 8. Gasto en pesos y cotización
+    const view = root.views?.[selectedMember || "Todos"] ?? root.views?.Todos;
+    const months = (view?.months ?? []).filter((r) => r.usd > 0 && r.rate);
+    if (months.length >= 2 && data.fx?.rate) {
+      const usdTotal = total(months.map((r) => r.usd)), paidPesos = total(months.map((r) => r.usd * r.rate));
+      const avg = paidPesos / usdTotal;
+      const line = chartCard({
+        title: "Dólar de cada mes de compra", dates: months.map((r) => `${r.month}-15`), fmt: peso,
+        series: [{ name: view.pesos?.label ?? "Dólar", color: selectedMember ? colorOf(selectedMember) : "var(--s1)", values: months.map((r) => r.rate) }],
+        note: "El dólar al que se pasó el gasto de cada mes (promedio ponderado por lo gastado).",
+      });
+      cards.push(playCard("Gasto en pesos y cotización",
+        tilesOf([peso(avg), "dólar promedio pagado"], [peso(data.fx.rate), `dólar hoy (${data.fx.label})`], [`${data.fx.rate >= avg ? "+" : "−"}${pct(Math.abs(data.fx.rate / avg - 1))}`, "variación desde tus compras"],
+          [peso(usdTotal * data.fx.rate - paidPesos), "lo que costaría de más hoy lo mismo, en pesos"]),
+        line.card,
+        el("h4", "Gasto en USD por mes (últimos 24 con compras)"),
+        barChart(months.slice(-24).map((r) => ({ title: monthLabel(r.month), by: { [selectedMember || "Grupo"]: r.usd } })), count, usd)));
+    }
+    box.replaceChildren(...cards);
+    redraws.forEach((r) => r.host.offsetParent && r.draw());
+  }
+
+  // ---------- Análisis · Deseos
+  function buildAnWish(box) {
+    if (!data.family) { box.replaceChildren(el("p", "No hay integrantes cargados: corré sync.", "muted")); return; }
+    const wanted = data.games.filter((g) => g.family?.wanted_by?.length && (!selectedMember || g.family.wanted_by.includes(selectedMember)));
+    const cards = [];
+
+    // Valor por hora: lo que cuesta cada hora de juego típico (mediana de la comunidad) a precio de hoy
+    const valued = wanted.filter((g) => g.catalog?.per_hour != null && g.current_price !== null && g.currency === "USD" && !isCovered(g));
+    if (valued.length) {
+      const best = [...valued].sort((a, b) => a.catalog.per_hour - b.catalog.per_hour);
+      const good = valued.filter((g) => g.catalog.per_hour <= VALUE_GOOD).length;
+      const valueRow = (g) => [g.title, g.family.wanted_by.join(", "), g.current_cut ? `${usd(g.current_price)} (−${g.current_cut}%)` : usd(g.current_price),
+        `${g.catalog.hours.toLocaleString("es-AR")} h`, usd(g.catalog.per_hour), g.reviews ? `${g.reviews.percent}%` : "—", g.verdict];
+      cards.push(playCard("Valor por hora: qué conviene por lo que se juega",
+        el("p", `Precio de hoy ÷ mediana de horas que juega la comunidad (dataset público, ${valued.length} de ${wanted.length} juegos con dato). ${good} cuestan ${usd(VALUE_GOOD)} o menos por hora; desde ${usd(VALUE_BAD)} por hora se considera caro. Es una referencia: un juego multijugador o de mundo abierto se juega mucho más que la mediana.`, "muted"),
+        el("h4", "Mejor valor"),
+        table(["Juego", "Quién lo desea", "Hoy", "Horas típicas", "Por hora", "Reseñas", "Veredicto"], best.slice(0, 15).map(valueRow)),
+        el("h4", "Más caros por hora"),
+        table(["Juego", "Quién lo desea", "Hoy", "Horas típicas", "Por hora", "Reseñas", "Veredicto"], [...best].reverse().slice(0, 10).map(valueRow))));
+    }
+
+    // 5. Presión de la lista de deseos: cuánto cuesta hoy y cuánto se ahorra esperando
+    const buy = wanted.filter((g) => g.current_price !== null && g.currency === "USD" && !isCovered(g));
+    const known = buy.filter((g) => lowOf(g.appid));
+    const lowTotal = total(known.map((g) => Math.min(lowOf(g.appid), g.current_price)));
+    const todayKnown = total(known.map((g) => g.current_price));
+    const atLow = known.filter((g) => g.current_price <= lowOf(g.appid) * 1.05);
+    const wait = known.filter((g) => g.current_price > lowOf(g.appid) * 1.15).sort((a, b) => (b.current_price - lowOf(b.appid)) - (a.current_price - lowOf(a.appid))).slice(0, 12);
+    const now = [...atLow].sort((a, b) => b.current_price - a.current_price).slice(0, 12);
+    const priceTxt = (g) => (g.current_cut ? `${usd(g.current_price)} (−${g.current_cut}%)` : usd(g.current_price));
+    const ids = new Set(buy.map((g) => String(g.appid)));
+    const runs = data.history?.run_dates ?? [];
+    const series = [...ids].map((id) => data.history?.prices?.[id]).filter((s) => s?.length && s[0][0] <= runs[0]);
+    const costAt = (day) => total(series.map((s) => (s.filter((p) => p[0] <= day).at(-1) ?? s[0])[1]));
+    const cost = runs.length >= 2 && series.length ? chartCard({
+      title: "Costo de la lista de deseos entre syncs", dates: runs, fmt: usd,
+      series: [{ name: "Costo hoy sin los cubiertos", color: selectedMember ? colorOf(selectedMember) : "var(--s1)", values: runs.map(costAt) }],
+      note: `Suma del precio de los ${series.length} juegos que ya estaban en el primer sync (para que el total no cambie solo porque entran juegos nuevos).`,
+    }) : null;
+    cards.push(playCard("Presión de la lista de deseos: cuánto cuesta y cuánto ahorra esperar",
+      tilesOf([usd(total(buy.map((g) => g.current_price)), 0), `costo hoy de ${buy.length} juegos (sin los cubiertos)${pesos(total(buy.map((g) => g.current_price)))}`],
+        [usd(lowTotal, 0), `a precio mínimo, de los ${known.length} con mínimo conocido`],
+        [usd(todayKnown - lowTotal, 0), "ahorro posible esperando a los mínimos"],
+        [String(atLow.length), `de los ${known.length} con mínimo conocido ya están en él (o a menos de +5%)`]),
+      ...(cost ? [cost.card] : []),
+      el("h4", "Conviene esperar: lo que más se aleja de su mínimo"),
+      table(["Juego", "Quién lo desea", "Hoy", "Mínimo", "Diferencia"], wait.map((g) => [g.title, g.family.wanted_by.join(", "), priceTxt(g), usd(lowOf(g.appid)), `+${pct(g.current_price / lowOf(g.appid) - 1)}`])),
+      el("h4", "Para comprar ya: en su mínimo"),
+      table(["Juego", "Quién lo desea", "Hoy"], now.map((g) => [g.title, g.family.wanted_by.join(", "), priceTxt(g)]))));
+
+    // 3. Ritmo de los deseos y embudo
+    const w = data.history?.wishlist;
+    const members = (selectedMember ? [selectedMember] : crew).filter((n) => w?.series?.[n]);
+    if (w && members.length) {
+      const lastIn = (name, year) => { const v = w.series[name]; let out = 0; w.dates.forEach((d, i) => { if (d.slice(0, 4) <= String(year) && v[i] != null) out = v[i]; }); return out; };
+      const years = [...new Set(w.dates.map((d) => Number(d.slice(0, 4))))].sort((a, b) => b - a);
+      const added = (name, year) => lastIn(name, year) - (year > years.at(-1) ? lastIn(name, year - 1) : 0);
+      const max = Math.max(...years.flatMap((y) => members.map((n) => added(n, y))), 1);
+      const conv = data.history.conversions ?? [];
+      const open = wanted.reduce((a, g) => a + g.family.wanted_by.filter((n) => !selectedMember || n === selectedMember).length, 0);
+      const waits = data.history.waiting ?? [];
+      cards.push(playCard("Ritmo y destino de los deseos",
+        tilesOf([String(open), "deseos abiertos"], [String(conv.length), "convertidos en compra (detectados por los syncs)"],
+          [conv.length ? `${num(median(conv.map((c) => c.days)))} días` : "—", "espera mediana hasta comprar"],
+          [waits.length ? `${num(Math.max(...waits.map((x) => x.days)) / 365, 1)} años` : "—", "el deseo abierto más viejo"]),
+        el("h4", "Deseos que quedaron agregados por año (neto de los que se quitaron)"),
+        heatGrid({
+          rows: years.map((y) => ({ key: y, label: String(y) })), cols: members.map((n) => ({ key: n, label: n, color: colorOf(n) })),
+          value: (y, n) => added(n, y), cell: (v) => num(v), ratio: (v) => v / max,
+          tipOf: (r, c, v) => [el("div", `${c.label} · ${r.label}`, "muted"), el("div", `${num(v)} deseos netos`)], total: (r) => num(total(members.map((n) => added(n, r.key)))),
+        }),
+        el("p", conv.length ? "Los convertidos salen de comparar syncs: un deseo que desaparece y aparece en la biblioteca." : "Todavía no hay deseos convertidos: se detectan cuando un sync ve que un deseo pasó a la biblioteca. La barra del embudo se llena con el tiempo.", "muted")));
+    }
+    box.replaceChildren(...cards);
+    redraws.forEach((r) => r.host.offsetParent && r.draw());
+  }
+
+  // ---------- Análisis · Perfiles (no dependen del integrante elegido)
+  const NOT_GENRES = new Set(["Free to Play", "Acceso anticipado"]);  // etiquetas de modelo de negocio que la tienda lista como géneros
+  function buildGenreBalance() {
+    if (!data.playtime?.has || !(data.library ?? []).length) return null;
+    const stats = new Map();
+    const row = (k) => stats.get(k) ?? (stats.set(k, { games: 0, hours: 0, unplayed: 0, wishes: 0 }), stats.get(k));
+    const real = (g) => (g.details?.genres ?? []).filter((k) => !NOT_GENRES.has(k));
+    for (const g of data.library) {
+      const hours = g.hours_total ?? 0;
+      for (const k of new Set(real(g))) { const r = row(k); r.games++; r.hours += hours; r.unplayed += hours === 0; }
+    }
+    for (const g of data.games) if (g.family?.wanted_by?.length) for (const k of new Set(real(g))) row(k).wishes += g.family.wanted_by.length;
+    const sumGames = total([...stats.values()].map((r) => r.games)) || 1, sumWishes = total([...stats.values()].map((r) => r.wishes)) || 1;
+    const rows = [...stats].filter(([, r]) => r.games >= 5 || r.wishes >= 10).sort((a, b) => b[1].games - a[1].games).slice(0, 14);
+    const perGame = rows.filter(([, r]) => r.games >= 5).map(([k, r]) => ({ title: k, by: { Grupo: r.hours / r.games } })).sort((a, b) => count(b) - count(a)).slice(0, 10);
+    const gap = (r) => r.wishes / sumWishes - r.games / sumGames;
+    const most = [...rows].sort((a, b) => gap(b[1]) - gap(a[1]))[0], least = [...rows].sort((a, b) => gap(a[1]) - gap(b[1]))[0];
+    return playCard("Qué se compra y qué se juega, por género",
+      tilesOf(...(perGame.length ? [[perGame[0].title, `el que más horas da por juego (${fmtH(count(perGame[0]))})`], [perGame.at(-1).title, `el que menos (${fmtH(count(perGame.at(-1)))})`]] : []),
+        [most[0], "el que más se desea comparado con lo que se tiene"], [least[0], "el que más se tiene comparado con lo que se desea"]),
+      el("h4", "Horas por juego"), barChart(perGame, count, fmtH),
+      table(["Género", "Juegos", "Horas", "Por juego", "Sin jugar", "Deseos", "Deseo vs. tiene"], rows.map(([k, r]) => [k, String(r.games), fmtH(r.hours), r.games ? fmtH(r.hours / r.games) : "—", r.games ? pct(r.unplayed / r.games) : "—", String(r.wishes),
+        `${Math.abs(gap(r)) < 0.0005 ? "" : gap(r) > 0 ? "+" : "−"}${num(Math.abs(gap(r)) * 100, 1)} pp`])),
+      el("p", "«Deseo vs. tiene» resta la parte que el género pesa en la biblioteca de la que pesa en los deseos: positivo, el grupo quiere más de lo que tiene. Un juego con varios géneros suma en cada uno.", "muted"));
+  }
+
+  function buildCoverage() {
+    if (!data.playtime?.has || !(data.library ?? []).length) return null;
+    const lib = data.library.filter((g) => g.family?.owned_by?.length > 1);
+    const cats = (g) => (g.details?.categories ?? []).map((c) => plain(c).toLowerCase());
+    const verdictOf = (g) => {
+      const c = cats(g);
+      if (!c.some((x) => /pr[eé]stamo familiar/.test(x))) return "No admite Préstamo familiar";
+      if (c.some((x) => /multijugador|cooperativ|jcj|pantalla partida/.test(x))) return "Tiene multijugador";
+      return "Se podía evitar";
+    };
+    const listPrice = (g) => (g.currency === "USD" ? g.regular ?? g.current_price ?? 0 : 0);
+    const extra = (g) => (g.family.owned_by.length - 1) * listPrice(g);
+    const avoidable = lib.filter((g) => verdictOf(g) === "Se podía evitar");
+    const members = crew.filter((n) => data.library.some((g) => g.family.owned_by.includes(n)));
+    const shared = (a, b) => data.library.filter((g) => g.family.owned_by.includes(a) && g.family.owned_by.includes(b)).length;
+    const maxShared = Math.max(...members.flatMap((a) => members.filter((b) => b !== a).map((b) => shared(a, b))), 1);
+    const top = [...lib].sort((a, b) => extra(b) - extra(a)).slice(0, 12);
+    return playCard("Cobertura del grupo: copias repetidas y juegos compartidos",
+      tilesOf([String(lib.length), "juegos que tienen 2 o más integrantes"], [usd(total(lib.map(extra)), 0), "gastado en copias de más (precio de lista)"],
+        [String(avoidable.length), "se podían compartir: un jugador y con Préstamo familiar"], [usd(total(avoidable.map(extra)), 0), "que se habrían ahorrado con ese criterio"]),
+      el("h4", "Juegos en común entre cada par"),
+      heatGrid({
+        rows: members.map((n) => ({ key: n, label: n })), cols: members.map((n) => ({ key: n, label: n, color: colorOf(n) })),
+        value: (a, b) => (a === b ? 0 : shared(a, b)), cell: (v) => num(v), ratio: (v) => v / maxShared,
+        tipOf: (r, c, v) => [el("div", `${r.label} y ${c.label}`, "muted"), el("div", `${num(v)} juegos en común`)],
+      }),
+      el("h4", "Las copias de más que más costaron"),
+      table(["Juego", "Lo tienen (horas)", "Copias de más", "Precio", "¿Se podía evitar?"], top.map((g) => [g.title, g.family.owned_by.map((n) => `${n} (${fmtH(g.family.owned_hours?.[n] ?? 0)})`).join(", "),
+        String(g.family.owned_by.length - 1), listPrice(g) ? usd(listPrice(g)) : "—", verdictOf(g)])),
+      el("p", "El precio es el de lista de hoy, no lo que se pagó. Quien presta no puede jugar a la vez que el prestatario.", "muted"));
+  }
+
+  function buildAnProfile(box) {
+    if (box.dataset.built) return;
+    box.dataset.built = "1";
+    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean);
+    const nodes = [];
+    for (const group of [top, more]) if (group.length) { const pair = el("div", "", "pair"); pair.append(...group); nodes.push(pair); }
+    box.replaceChildren(...(nodes.length ? nodes : [el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")]));
+  }
+
+  // ---------- Análisis: cuatro grupos
+  const AN_TABS = [["profile", "Perfiles", buildAnProfile], ["buy", "Compras", buildAnBuy], ["wish", "Deseos", buildAnWish], ["evo", "Evolución", null]];
+  let anTab = "profile";
+  function renderAnalysis() {
+    for (const [id] of AN_TABS) { $(`an-${id}`).hidden = id !== anTab; $(`an-tab-${id}`).setAttribute("aria-pressed", id === anTab); }
+    $("an-member-wrap").hidden = !(anTab === "buy" || anTab === "wish");
+    const spec = AN_TABS.find(([id]) => id === anTab);
+    if (spec[2]) spec[2]($(`an-${anTab}`));
+    else { buildHistory(); redraws.forEach((r) => r.host.offsetParent && r.draw()); }
+  }
+  for (const [id, label] of AN_TABS) {
+    const button = el("button", label);
+    button.id = `an-tab-${id}`;
+    button.onclick = () => { anTab = id; renderAnalysis(); };
+    $("an-tabs").append(button);
   }
 
   let historyBuilt = false;
@@ -1241,7 +1687,7 @@
         const seg = el("span");
         seg.style.width = `${(h / max) * 100}%`;
         seg.style.background = colorOf(who);
-        seg.title = `${who}: ${fmtH(h)}`;
+        seg.title = `${who}: ${fmt(h)}`;
         track.append(seg);
       }
       const name = el("div", r.title, "name");
@@ -1457,7 +1903,8 @@
       && (!category || g.details?.categories.includes(category))
       && (!$("lib-unplayed").checked || hoursOf(g) === 0)
       && (!$("lib-sale").checked || isOnSale(g))
-      && (!$("lib-wished").checked || g.wished));
+      && (!$("lib-wished").checked || g.wished)
+      && (!hideDlc || !g.dlc_of));
     const sort = $("lib-sort").value;
     if (sort === "hours") games = [...games].sort((a, b) => hoursOf(b) - hoursOf(a) || a.title.localeCompare(b.title, "es"));
     if (sort === "price") games = [...games].sort((a, b) => (b.current_price ?? -1) - (a.current_price ?? -1) || a.title.localeCompare(b.title, "es"));
@@ -1586,6 +2033,10 @@
     const box = el("section", "", "chart");
     const search = Object.assign(el("input"), { type: "search", placeholder: "Buscar juego…" });
     const info = el("p", "", "muted");
+    const hide = el("label", "", "check"), hideBox = Object.assign(el("input"), { type: "checkbox", checked: hideDlc });
+    hide.append(hideBox, " Ocultar DLC");
+    hideBox.onchange = () => setHideDlc(hideBox.checked);
+    dlcToggles.push(hideBox);
     const wrap = el("div", "", "scroll");
     wrap.style.maxHeight = "none";
     const cell = (m) => {
@@ -1607,25 +2058,37 @@
     };
     const render = () => {
       const q = search.value.trim().toLowerCase();
-      const shown = root.games.filter((g) => !q || g.title.toLowerCase().includes(q));
+      const shown = root.games.filter((g) => (!q || g.title.toLowerCase().includes(q)) && (!hideDlc || !g.dlc_of));
+      // cada DLC va debajo de su juego base; si el base no está en la lista, queda suelto con su etiqueta
+      const present = new Set(shown.map((g) => g.title)), kids = new Map(), ordered = [];
+      for (const g of shown) {
+        const parent = g.dlc_of?.row;
+        if (parent && present.has(parent)) kids.set(parent, [...(kids.get(parent) ?? []), g]);
+        else ordered.push(g);
+      }
+      const lines = ordered.flatMap((g) => [g, ...(kids.get(g.title) ?? [])]);
       const t = el("table", "", "t"), headRow = el("tr");
       headRow.append(...["Juego", "Reseñas", "Comprado", "Descuento", "Ahorro", ...members, "En la familia"].map((h) => el("th", h)));
       t.append(headRow);
-      for (const g of shown) {
-        const row = el("tr");
-        row.append(el("td", g.title), el("td", g.reviews ? `${g.reviews.label}${g.reviews.percent ? ` (${g.reviews.percent}%)` : ""}` : "—"),
+      for (const g of lines) {
+        const row = el("tr"), isKid = Boolean(g.dlc_of?.row && present.has(g.dlc_of.row));
+        if (isKid) row.className = "dlc-row";
+        const name = el("td", isKid ? `↳ ${g.title}` : g.title);
+        if (g.dlc_of) name.append(" ", el("span", isKid ? "DLC" : `DLC de ${g.dlc_of.title ?? "otro juego"}`, "chip"));
+        else if (kids.has(g.title)) name.append(" ", el("span", `+${kids.get(g.title).length} DLC`, "chip"));
+        row.append(name, el("td", g.reviews ? `${g.reviews.label}${g.reviews.percent ? ` (${g.reviews.percent}%)` : ""}` : "—"),
           el("td", g.day ? fmtDate(g.day) : "—"), el("td", g.discount ? `−${g.discount}%` : "—"),
           el("td", Object.entries(g.saved).map(([c, v]) => money(v, c)).join(" + ") || "—"));
         for (const name of members) row.append(cell(g.members[name]));
         row.append(el("td", g.owners ? `${g.owners} de ${members.length}` : "—"));
         t.append(row);
       }
-      info.textContent = `${shown.length} de ${root.games.length} juegos. En cada integrante: horas jugadas y, abajo, lo que pagó, el descuento y cuánto le salió cada hora. Los regalos figuran en quien los pagó, y las horas son de quien tiene el juego en su biblioteca.`;
+      info.textContent = `${shown.length} de ${root.games.length} filas (${root.games.filter((g) => g.dlc_of).length} son DLC, debajo de su juego). En cada integrante: horas jugadas y, abajo, lo que pagó, el descuento y cuánto le salió cada hora. Los regalos figuran en quien los pagó, y las horas son de quien tiene el juego en su biblioteca.`;
       wrap.replaceChildren(t);
     };
     search.oninput = render;
     render();
-    box.append(el("h3", "Juegos comprados: todo junto"), search, info, wrap);
+    box.append(el("h3", "Juegos comprados: todo junto"), search, hide, info, wrap);
     return box;
   }
 
@@ -1857,7 +2320,7 @@
       { id: "badges", label: "Logros", hash: "logros", build: buildBadges },
     ] },
     { group: "Análisis", views: [  // cruces entre datos y evolución entre syncs
-      { id: "history", label: "Análisis", hash: "analisis", alias: "historial", build: () => { buildCross(); buildHistory(); redraws.forEach((r) => r.draw()); } },
+      { id: "history", label: "Análisis", hash: "analisis", alias: "historial", build: renderAnalysis },
     ] },
     { group: "Sistema", views: [
       { id: "settings", label: "Ajustes", hash: "ajustes", build: buildSettings },
@@ -1911,6 +2374,7 @@
         $("family-filters").hidden = false;
         bindMember("member", crew);
         $("sort").onchange = $("hide-owned").onchange = renderList;
+        bindDlc("hide-dlc");
         $("member").parentElement.querySelector("#member").hidden = data.family.members.length < 2;
       }
       if (data.playtime?.has) {
@@ -1923,10 +2387,12 @@
         fill("lib-genre", (data.library ?? []).flatMap((g) => g.details?.genres ?? []));
         fill("lib-category", (data.library ?? []).flatMap((g) => g.details?.categories ?? []));
         for (const id of ["lib-genre", "lib-category", "lib-sort", "lib-unplayed", "lib-sale", "lib-wished"]) $(id).onchange = () => buildLibrary();
+        bindDlc("lib-hide-dlc");
         $("lib-search").oninput = () => buildLibrary();
       }
       if (data.family) {
         bindMember("wants-member", crew);
+        bindMember("an-member", crew);
         $("wants-sale").onchange = buildWants;
       }
       renderSummary();
@@ -1939,6 +2405,51 @@
       if (wanted) { selected.games = wanted.appid; renderList(); renderDetail(wanted, "games"); }
     })
     .catch(() => { $("meta").textContent = "No se pudo leer data.json. Abrí esta página con: uv run deal-radar web"; });
+</script>
+<script>
+// Las tres insignias del banner giran como los rodillos de una tragamonedas
+(() => {
+  const box = document.querySelector(".hero-badges");
+  if (!box) return;
+  const NS = "http://www.w3.org/2000/svg", STEP = 44;
+  const ICONS = ["ctrl", "tag", "heart", "gift", "trophy", "cart", "star"];
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reels = [...box.querySelectorAll(".reel")].map((g, i) => ({ strip: g.querySelector(".strip"), cur: g.dataset.icon, ms: 1100 + i * 450, busy: false }));
+  const pick = (not) => { let k; do k = ICONS[Math.floor(Math.random() * ICONS.length)]; while (k === not); return k; };
+  const use = (id, y) => { const u = document.createElementNS(NS, "use"); u.setAttribute("href", "#ic-" + id); u.setAttribute("y", y); return u; };
+  const show = (r) => { r.strip.replaceChildren(use(r.cur, 0)); r.strip.classList.remove("spin"); };
+
+  function spin(r, target, extra) {
+    r.busy = true;
+    const seq = [r.cur];
+    for (let k = 0; k < 8 + extra; k++) seq.push(pick(seq[seq.length - 1]));
+    if (seq[seq.length - 1] === target) seq.push(pick(target));
+    seq.push(target);
+    r.strip.replaceChildren(...seq.map((id, k) => use(id, k * STEP)));
+    r.strip.classList.add("spin");
+    const to = -(seq.length - 1) * STEP;
+    const anim = r.strip.animate([{ transform: "translateY(0px)" }, { transform: `translateY(${to}px)` }], { duration: r.ms, easing: "cubic-bezier(.3,.7,.25,1.08)", fill: "forwards" });
+    setTimeout(() => r.strip.classList.remove("spin"), r.ms * 0.8);
+    return new Promise((done) => anim.addEventListener("finish", () => { r.cur = target; anim.cancel(); show(r); r.busy = false; done(); }));
+  }
+
+  async function pull() {
+    if (still || reels.some((r) => r.busy)) return;
+    // 1 de cada 5 tiradas sale premio: los tres iguales
+    const jackpot = Math.random() < 0.2, same = pick("");
+    const targets = reels.map((r) => (jackpot ? same : pick(r.cur)));
+    await Promise.all(reels.map((r, i) => spin(r, targets[i], i * 3)));
+    if (targets.every((x) => x === targets[0])) {
+      box.classList.add("win");
+      setTimeout(() => box.classList.remove("win"), 2200);
+    }
+  }
+
+  let timer;
+  const later = (ms) => { clearTimeout(timer); timer = setTimeout(async () => { if (!document.hidden) await pull(); later(7000 + Math.random() * 8000); }, ms); };
+  box.addEventListener("click", () => { pull(); later(9000 + Math.random() * 6000); });
+  later(1400);
+})();
 </script>
 </body>
 </html>

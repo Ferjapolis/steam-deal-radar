@@ -58,6 +58,10 @@ uv run deal-radar sync --full         # re-baja todo el historial
 
 `sync` guarda además la ficha de cada juego desde la tienda de Steam (portada, descripción, géneros, categorías, desarrollador, lanzamiento y Metacritic) en la tabla `game_details`. Se pide una sola vez por juego (los que no salieron todavía, en cada `sync`). La web las muestra y permite filtrar por género y categoría.
 
+### DLC
+
+La ficha de un juego trae la lista de sus DLC (`type`, `dlc` y, en un DLC, `fullgame`). `sync` guarda esa lista, pide el nombre en inglés de cada DLC (como los pone el historial de compras) y la web los muestra **bajo su juego base**: en la tarjeta (`DLC: 3 de 12`), en el detalle (quién compró cada uno, cuánto y cuándo) y, en Compras, como filas sangradas debajo del juego. Las fichas guardadas antes de este cambio se completan de a 150 por sync. Los DLC se reconocen en las compras por el nombre (igual, o igual hasta una coma o guion); ante un empate dudoso no se asigna ninguno. La casilla **Ocultar DLC** (Juegos, Biblioteca y la tabla de Compras) los saca de la vista, y el valor por hora de Análisis no los cuenta porque sus horas se juegan en el juego base. Steam no entrega los DLC en las bibliotecas: solo se sabe quién tiene cuáles por el historial de compras.
+
 ## Reseñas y otras tiendas
 
 `sync` suma dos fuentes sin clave (si fallan, el sync sigue sin ellas):
@@ -159,7 +163,12 @@ La web agrega, por juego, **quién lo desea**, **quién ya lo tiene** y **cuánt
 
 ## Historial
 
-La pestaña **Análisis** de la web (antes Historial; `#historial` sigue funcionando) muestra un **radar** con el perfil de cada integrante (juegos, horas, deseos, aporte, aprovecha y % jugado), un **mapa de calor** de horas, juegos o deseos por género o categoría y, con lo que cada `sync` fue guardando:
+La pestaña **Análisis** de la web (antes Historial; `#historial` sigue funcionando) tiene cuatro grupos. En **Compras** y **Deseos** el selector de integrante filtra el análisis; los otros dos miran a todo el grupo.
+
+- **Perfiles:** un **radar** con el perfil de cada integrante (juegos, horas, deseos, aporte, aprovecha y % jugado), un **mapa de calor** de horas, juegos o deseos por género o categoría, el balance **qué se compra y qué se juega por género** (horas por juego, sin jugar y deseo contra lo que se tiene) y la **cobertura del grupo**: juegos en común entre cada par, copias repetidas y cuáles se podían compartir (un jugador y con Préstamo familiar).
+- **Compras:** **¿compramos bien?** (lo pagado contra el mínimo histórico, solo para juegos con mínimo conocido), **valor por hora** (dispersión de lo pagado contra lo jugado en cuatro cuadrantes y costo por hora), **calendario de ahorro** (qué parte se compró en ofertas estacionales y con qué descuento) y **gasto en pesos y cotización** (el dólar de cada mes de compra contra el de hoy).
+- **Deseos:** **presión de la lista** (costo hoy, a precio mínimo, qué conviene esperar y qué comprar ya, y cómo cambia entre syncs) y **ritmo y destino de los deseos** (agregados por año y por integrante, convertidos en compra y espera mediana).
+- **Evolución:** con lo que cada `sync` fue guardando:
 
 - **Qué cambió entre dos fechas:** elegís un sync anterior y lo compara con el último (precios que bajaron o subieron, deseos nuevos o borrados, compras detectadas, horas jugadas).
 - **Deseos acumulados** por integrante y del grupo, reconstruidos con la fecha en que Steam dice que se agregó cada juego (no incluye los borrados antes del primer sync).

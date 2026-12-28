@@ -103,7 +103,16 @@ def fetch_details(client: httpx.Client, appid: int, country: str) -> dict:
         "coming_soon": bool(release.get("coming_soon")),
         "metacritic": (raw.get("metacritic") or {}).get("score"),
         "is_free": bool(raw.get("is_free")),
+        "type": raw.get("type"),  # game | dlc | demo | ...
+        "dlc": [int(a) for a in raw.get("dlc") or []],  # sus DLC (solo ids; los nombres se piden aparte)
+        "fullgame": _full_game(raw.get("fullgame")),  # el juego base, si esto es un DLC
     }
+
+
+def _full_game(full: object) -> dict | None:
+    if isinstance(full, dict) and str(full.get("appid", "")).isdigit():
+        return {"appid": int(full["appid"]), "name": full.get("name")}
+    return None
 
 
 def _details(data: object, appid: int) -> dict:
@@ -166,6 +175,21 @@ def fetch_app_info(client: httpx.Client, appids: list[int], country: str) -> dic
                 developer=developers[0].get("name") if developers else None,
             )
     return result
+
+
+def fetch_names(client: httpx.Client, appids: list[int], country: str, language: str = "english") -> dict[int, str]:
+    """Nombre de cada app (un lote, sin clave). El historial de compras de Steam usa los nombres en inglés."""
+    payload = {
+        "ids": [{"appid": a} for a in appids],
+        "context": {"language": language, "country_code": country},
+        "data_request": {"include_basic_info": True},
+    }
+    data = request_json(client, "GET", BROWSE_URL, params={"input_json": json.dumps(payload)})
+    return {
+        int(item["appid"]): item["name"]
+        for item in (data.get("response") or {}).get("store_items") or []
+        if item.get("name") and item.get("success") in (1, None)
+    }
 
 
 def fetch_reviews(client: httpx.Client, appids: list[int], country: str) -> dict[int, dict]:
