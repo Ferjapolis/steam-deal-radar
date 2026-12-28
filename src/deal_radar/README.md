@@ -15,6 +15,7 @@ El código del proyecto. Volver al [README principal](../../README.md). La web t
 | `purchases.py`, `purchases_import.py`, `purchases_fx.py`, `invested.py` | Historial de compras, regalos, pesos y lo invertido. |
 | `datasets.py` | Importadores de datasets públicos (Hugging Face, Mendeley, SteamCozy). |
 | `deck.py` | Calificación de Valve para Steam Deck de cada juego. |
+| `engagement.py` | Avance de cada integrante en los juegos de historia (horas contra lo estimado) y logros de Steam. |
 | `web/`, `webapp.py` | La web y su servidor. |
 | `report.py`, `pdf.py` | Salidas de texto/CSV y el PDF para compartir. |
 
@@ -40,6 +41,16 @@ La ficha de un juego trae la lista de sus DLC (`type`, `dlc` y, en un DLC, `full
 La web las muestra como chips en cada juego: reseñas (en rojo si son < 70% con ≥ 50 reseñas), mínimo histórico (verde si el precio de hoy lo iguala) y "Más barato en X" cuando otra tienda le gana a Steam. Sin clave de ITAD, el mínimo de CheapShark alimenta el veredicto COMPRAR (ver arriba); con clave se usa el historial de ITAD. Las reseñas son solo informativas.
 
 CheapShark limita las consultas, así que se piden de a una por segundo y hasta 300 por día (el total se descuenta entre todos los syncs del día). Los juegos pendientes (o con datos más viejos) van primero, y la lista completa se arma en unos días. Si CheapShark bloquea (HTTP 429) no se reintenta ni se vuelve a consultar por 2 horas.
+
+## Avance e interés
+
+`engagement.py` mide si cada integrante termina lo que empieza, en los juegos que tienen algo que terminar: los de un jugador sin modo competitivo ni masivo (la ficha de Steam no trae `JcJ` ni «multijugador masivo»). Los demás, como un shooter en línea, se cuentan aparte (cantidad y horas) porque no tienen final.
+
+- **Avance** = horas jugadas ÷ horas que se estima que lleva terminarlo. La estimación es el **promedio de horas de la comunidad** del catálogo público de Hugging Face (no la mediana: contra «historia principal» de HowLongToBeat, en 208 juegos, el promedio quedó ~20 % arriba y la mediana ~50 % abajo). No se usa por debajo de 2 h. Es un orden de magnitud, no una medida exacta.
+- **Logros de Steam** (`ISteamUserStats/GetPlayerAchievements`): el `sync` pide los desbloqueados y el total de cada integrante en los juegos que jugó y que, según la ficha, tienen logros. Hasta 250 consultas por sync (la primera vez se completa en dos); se renuevan cada 14 días, o cada día si se jugaron en las últimas dos semanas. Un perfil que no muestra sus estadísticas se avisa y se salta. Se guardan en `member_steam_achievements`.
+- **Estado**: *terminado* (horas ≥ 90 % de lo estimado, o ≥ 90 % de los logros con 5 o más), *en curso* (jugado en el último mes o en las últimas dos semanas), *en pausa* (de 1 a 3 meses sin tocarlo) o *sin terminar* (más de 3 meses, o Steam no informa cuándo lo jugó: ese dato falta en la mayoría de los juegos). **Terminan** = terminados ÷ (terminados + sin terminar); lo que sigue en curso o en pausa todavía puede terminarse.
+
+La web lo muestra en *Análisis → Perfiles*. Es una lectura del interés, no un puntaje: un roguelike con 60 h sobre 12 estimadas figura como terminado aunque no tenga fin, y quien juega en otra cuenta o fuera de Steam queda subestimado.
 
 ## Cómo proyecta
 
@@ -75,6 +86,7 @@ Tablas:
 | `app_info` | nombre, franquicia y desarrollador de cada juego |
 | `game_details` | ficha de Steam de cada juego (JSON): portada, géneros, categorías, DLC |
 | `purchase_history` | transacciones de cada integrante, importadas de `data/purchases/` |
+| `member_steam_achievements` | logros de Steam desbloqueados y totales de cada integrante en cada juego |
 | `external_data` | reseñas, Steam Deck, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
 | `dataset_catalog`, `dataset_prices` | datasets públicos: ficha de cada juego y precios diarios (US$), por fuente |
 

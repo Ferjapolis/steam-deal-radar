@@ -54,6 +54,15 @@ CREATE TABLE IF NOT EXISTS member_library (
     PRIMARY KEY (steamid, appid)
 );
 
+CREATE TABLE IF NOT EXISTS member_steam_achievements (
+    steamid    VARCHAR   NOT NULL,
+    appid      INTEGER   NOT NULL,
+    unlocked   INTEGER   NOT NULL,
+    total      INTEGER   NOT NULL,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (steamid, appid)
+);
+
 CREATE TABLE IF NOT EXISTS app_info (
     appid     INTEGER PRIMARY KEY,
     name      VARCHAR,
@@ -212,7 +221,7 @@ class Store:
         """Deja solo a estos integrantes (steamid, nombre) y borra los datos de los demás."""
         ids = [m[0] for m in members]
         self.con.execute("BEGIN")
-        for table in ("members", "member_wishlist", "member_library", "purchase_history"):
+        for table in ("members", "member_wishlist", "member_library", "purchase_history", "member_steam_achievements"):
             self.con.execute(f"DELETE FROM {table} WHERE steamid NOT IN (SELECT unnest(?))", [ids])
         for steamid, name in members:
             self.con.execute(
@@ -334,6 +343,15 @@ class Store:
             if key:
                 series[appid] = self.history(key)
         return series
+
+    def save_steam_achievements(self, steamid: str, appid: int, unlocked: int, total: int, now: datetime) -> None:
+        self.con.execute(
+            "INSERT OR REPLACE INTO member_steam_achievements VALUES (?, ?, ?, ?, ?)", [steamid, appid, unlocked, total, now]
+        )
+
+    def steam_achievements(self) -> dict[tuple[str, int], tuple[int, int, datetime]]:
+        rows = self.con.execute("SELECT steamid, appid, unlocked, total, fetched_at FROM member_steam_achievements").fetchall()
+        return {(steamid, appid): (unlocked, total, at) for steamid, appid, unlocked, total, at in rows}
 
     def member_playtime(self) -> list[tuple[str, int, str | None, int, int, datetime | None]]:
         return self.con.execute(

@@ -122,6 +122,22 @@ def _details(data: object, appid: int) -> dict:
     return details if isinstance(details, dict) else {}
 
 
+ACHIEVEMENTS_URL = "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/"
+
+
+def fetch_player_achievements(client: httpx.Client, api_key: str, steamid: str, appid: int) -> tuple[int, int] | None:
+    """(desbloqueados, total) de los logros de Steam de un usuario en un juego; (0, 0) si el juego no tiene;
+    None si el perfil no deja ver sus estadísticas. Cualquier otro error HTTP se propaga (se reintenta en otro sync)."""
+    response = client.get(ACHIEVEMENTS_URL, params={"key": api_key, "steamid": steamid, "appid": appid})
+    if response.status_code == 400:  # «Requested app has no stats»
+        return (0, 0)
+    if response.status_code == 403:
+        return None
+    response.raise_for_status()
+    achievements = (response.json().get("playerstats") or {}).get("achievements") or []
+    return (sum(1 for a in achievements if a.get("achieved")), len(achievements))
+
+
 def fetch_owned_games(client: httpx.Client, api_key: str, steamid: str) -> list[OwnedGame] | None:
     """Biblioteca de un usuario; None si su perfil no muestra los detalles de juego."""
     data = request_json(

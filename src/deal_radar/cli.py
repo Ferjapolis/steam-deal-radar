@@ -34,6 +34,7 @@ from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
 from .deck import fetch_deck
+from .engagement import build_engagement
 from .steam import (
     INFO_BATCH,
     PRICE_BATCH,
@@ -42,6 +43,7 @@ from .steam import (
     fetch_details,
     fetch_names,
     fetch_owned_games,
+    fetch_player_achievements,
     fetch_prices,
     fetch_reviews,
     fetch_wishlist,
@@ -72,6 +74,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
                 _sync_details(store, http, settings.country, now, force=args.full)
                 _sync_dlc(store, http, settings.country, now, force=args.full)
                 _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
+                _sync_achievements(store, http, settings, now)
                 _sync_datasets(store, settings)
                 return 0
 
@@ -115,6 +118,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             _sync_details(store, http, settings.country, now, force=args.full)
             _sync_dlc(store, http, settings.country, now, force=args.full)
             _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
+            _sync_achievements(store, http, settings, now)
         _sync_datasets(store, settings)
         return 0
     finally:
@@ -328,6 +332,9 @@ REVIEWS_MAX_AGE = timedelta(days=7)
 DECK_MAX_AGE = timedelta(days=30)  # la calificación de Steam Deck casi no cambia
 DECK_PER_SYNC = 300  # consultas por sync (es de a un juego); el resto queda para el próximo
 DECK_PAUSE = 0.4
+ACHIEVEMENTS_MAX_AGE = timedelta(days=14)  # los logros de lo que se jugó hace poco se piden de nuevo cada día
+ACHIEVEMENTS_PER_SYNC = 250  # consultas por sync (una por integrante y juego); el resto queda para el próximo
+ACHIEVEMENTS_PAUSE = 0.2
 GGDEALS_MAX_AGE = timedelta(days=7)
 DEALS_MAX_AGE = timedelta(hours=20)
 # CheapShark bloquea por exceso de consultas: se pide de a una por segundo, con un presupuesto
@@ -346,6 +353,47 @@ def _cheapshark_budget(store: Store, now: datetime) -> dict:
     if state.get("day") != now.date().isoformat():
         state = {"day": now.date().isoformat(), "calls": 0, "blocked_until": state.get("blocked_until")}
     return state
+
+
+def _sync_achievements(store: Store, http: httpx.Client, settings: Settings, now: datetime) -> None:
+    """Logros de Steam de cada integrante en los juegos que jugó (con logros según la ficha): una consulta por par."""
+    if not settings.steam_api_key:
+        return
+    details = store.details()
+    has_achievements = {a for a, d in details.items() if any("logros" in str(c).lower() or "achievements" in str(c).lower() for c in d.get("categories", []))}
+    known = store.steam_achievements()
+    pending = []
+    for steamid, appid, _, minutes, minutes_2w, _ in store.member_playtime():
+        if not minutes or appid not in has_achievements:
+            continue
+        seen = known.get((steamid, appid))
+        age = now - seen[2] if seen else None
+        if seen is None or age >= ACHIEVEMENTS_MAX_AGE or (minutes_2w and age >= timedelta(days=1)):
+            pending.append((seen[2] if seen else datetime.min, steamid, appid))
+    if not pending:
+        return
+    pending.sort()  # primero los que nunca se pidieron
+    batch, saved, hidden = pending[:ACHIEVEMENTS_PER_SYNC], 0, set()
+    try:
+        with console.status("Consultando logros de Steam...") as status:
+            for _, steamid, appid in batch:
+                if steamid in hidden:
+                    continue
+                status.update(f"Logros {saved}/{len(batch)}")
+                result = fetch_player_achievements(http, settings.steam_api_key, steamid, appid)
+                if result is None:  # perfil que no muestra sus estadísticas: no se insiste con ese integrante
+                    hidden.add(steamid)
+                    continue
+                store.save_steam_achievements(steamid, appid, result[0], result[1], now)
+                saved += 1
+                http_mod._sleep(ACHIEVEMENTS_PAUSE)
+    except httpx.HTTPError:
+        console.print("[yellow]Steam cortó las consultas de logros; se piden en el próximo sync.[/]")
+    if hidden:
+        names = store.members()
+        console.print(f"[yellow]Logros: {', '.join(names.get(h, h) for h in hidden)} no muestra sus estadísticas (Privacidad > Detalles del juego: Público).[/]")
+    left = len(pending) - saved
+    console.print(f"Logros de Steam: [bold]{saved}[/] consultas" + (f" ({left} pendientes para el próximo sync)." if left else "."))
 
 
 def _sync_deck(store: Store, http: httpx.Client, now: datetime) -> None:
@@ -652,6 +700,21 @@ def _playtime(store: Store) -> dict:
     )
 
 
+def _engagement(store: Store, today: date) -> dict:
+    """Avance de cada integrante en los juegos de historia: horas contra lo estimado y logros de Steam."""
+    rows = store.member_playtime()
+    appids = list({r[1] for r in rows})
+    return build_engagement(
+        members=store.members(),
+        rows=rows,
+        details=store.details(),
+        catalog=store.catalog_for(appids),
+        achievements={k: (u, t) for k, (u, t, _) in store.steam_achievements().items()},
+        titles=store.titles(),
+        today=today,
+    )
+
+
 def _achievements(store: Store, reports, library_prices: dict, settings: Settings | None = None) -> dict | None:
     """Aporte y uso cruzado por integrante; el precio de lista sale de la wishlist y de las fotos."""
     prices = {a: p.regular or p.price for a, p in library_prices.items()}
@@ -780,6 +843,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         family = _family_insights(store)
         history = _history(store, settings, reports, today)
         playtime = _playtime(store)
+        engagement = _engagement(store, today)
         owned_hours = _owned_hours(store)
         wished = {r.appid for r in reports}
         library_prices = {} if not snapshots else {
@@ -809,6 +873,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         family=family,
         history=history,
         playtime=playtime,
+        engagement=engagement,
         owned_hours=owned_hours,
         library_prices=library_prices,
         achievements=achievements,

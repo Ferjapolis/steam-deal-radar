@@ -1623,10 +1623,47 @@
       el("p", "El precio es el de lista de hoy, no lo que se pagó. Quien presta no puede jugar a la vez que el prestatario.", "muted"));
   }
 
+  /** Avance de cada integrante en los juegos de historia: horas contra lo que se estima que lleva terminarlos, y logros de Steam. */
+  function buildEngagement() {
+    const e = data.engagement, names = crew.filter((n) => e?.members?.[n]?.summary.story);
+    if (!names.length) return null;
+    const STATE_NOTE = {
+      "terminado": "horas ≥ 90 % de lo estimado o ≥ 90 % de los logros",
+      "en curso": "jugado en el último mes",
+      "en pausa": "sin tocar hace 1 a 3 meses",
+      "sin terminar": "sin tocar hace más de 3 meses, o Steam no informa cuándo lo jugó por última vez",
+    };
+    const pctOrDash = (v) => (v === null || v === undefined ? "—" : pct(v));
+    const summary = table(
+      ["Integrante", "De historia, jugados", "Terminados", "En curso", "En pausa", "Sin terminar", "Sin tocar", "Terminan", "Logros (promedio)", "Competitivos (horas)"],
+      names.map((n) => {
+        const s = e.members[n].summary;
+        return [n, s.story, s.terminado, s["en curso"], s["en pausa"], s["sin terminar"], s.untouched, pctOrDash(s.finish_rate), pctOrDash(s.achievements_avg), s.versus_games ? `${s.versus_games} juegos · ${fmtH(s.versus_hours)}` : "—"];
+      }),
+    );
+    const pick = el("select");
+    pick.append(...names.map((n) => new Option(n, n)));
+    const detail = el("div");
+    const draw = () => {
+      const games = e.members[pick.value].games.slice(0, 40);
+      detail.replaceChildren(table(["Juego", "Horas", "Estimado", "Avance", "Logros", "Estado"], games.map((g) => [
+        g.title, fmtH(g.hours), fmtH(g.estimate), `${Math.round(g.progress * 100)}%`,
+        g.achievements ? `${g.achievements[0]} de ${g.achievements[1]}` : "—", Object.assign(el("span", g.status, g.status === "terminado" ? "chip owned" : "chip"), { title: STATE_NOTE[g.status] }),
+      ])));
+    };
+    pick.onchange = draw;
+    draw();
+    return playCard("Avance en juegos de historia: ¿terminan lo que empiezan?",
+      el("p", "Solo juegos de un jugador, sin modo competitivo ni masivo (los de «sin final», como un shooter en línea, se cuentan aparte). Avance = horas jugadas ÷ lo que se estima que lleva terminarlo.", "muted"),
+      summary,
+      el("h4", "Juego por juego (los 40 más jugados)"), field("Integrante", pick), detail,
+      el("p", `Lo estimado es el promedio de horas de la comunidad (catálogo público): da el orden de magnitud, no el tiempo exacto. «Terminan» = terminados ÷ (terminados + sin terminar). Estados: ${Object.entries(STATE_NOTE).map(([k, v]) => `${k} = ${v}`).join("; ")}.${e.has_achievements ? "" : " Todavía no se bajaron los logros: corré un sync."}`, "muted"));
+  }
+
   function buildAnProfile(box) {
     if (box.dataset.built) return;
     box.dataset.built = "1";
-    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean);
+    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildEngagement(), buildGenreBalance(), buildCoverage()].filter(Boolean);
     const nodes = [];
     for (const group of [top, more]) if (group.length) { const pair = el("div", "", "pair"); pair.append(...group); nodes.push(pair); }
     box.replaceChildren(...(nodes.length ? nodes : [el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")]));
