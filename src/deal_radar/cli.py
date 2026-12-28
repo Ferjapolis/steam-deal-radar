@@ -515,7 +515,9 @@ def _known_lows(store: Store) -> dict[int, tuple[float, date | None, str, float]
             lows[appid] = (low, other[1] if same else None, "GG.deals", data["us_regular"])
     for appid, (low, day, regular) in store.dataset_lows("mendeley").items():  # abril 2019 - agosto 2020
         other = lows.get(appid)
-        if other is None or low < other[0] * 0.99:  # solo si no había mínimo o es más bajo que el conocido
+        # solo si no había mínimo o es más profundo que el conocido: se compara la proporción mínimo / precio de lista
+        # (no los dólares), porque el mínimo se traslada a cada tienda por esa proporción y la lista de 2019 era otra
+        if other is None or (regular and low / regular < other[0] / other[3] * 0.99):
             lows[appid] = (low, day, "Mendeley (2019-2020)", regular)
     return lows
 

@@ -122,12 +122,14 @@ def test_known_lows_use_mendeley_only_when_it_is_lower_or_alone(tmp_path):
 
     store = Store(tmp_path / "x.duckdb")
     store.con.execute(
-        "INSERT INTO dataset_prices VALUES (1, 'mendeley', DATE '2020-01-01', 20, 3, 85), (2, 'mendeley', DATE '2020-01-01', 20, 9, 55), (3, 'mendeley', DATE '2020-01-01', 20, 9, 55)"
+        "INSERT INTO dataset_prices VALUES (1, 'mendeley', DATE '2020-01-01', 20, 3, 85), (2, 'mendeley', DATE '2020-01-01', 20, 9, 55), (3, 'mendeley', DATE '2020-01-01', 20, 9, 55), (4, 'mendeley', DATE '2020-01-01', 29.99, 7.49, 75)"
     )
     store.save_external(2, "ggdeals", {"retail_low": 5.0, "us_regular": 20.0})  # más barato que el de Mendeley: gana GG.deals
     store.save_external(3, "ggdeals", {"retail_low": 12.0, "us_regular": 20.0})  # Mendeley vio algo más bajo: gana Mendeley
+    store.save_external(4, "ggdeals", {"retail_low": 7.96, "us_regular": 39.99})  # más caro en dólares pero con más descuento (80 % contra 75 %)
     lows = cli._known_lows(store)
     assert lows[1] == (3.0, date(2020, 1, 1), "Mendeley (2019-2020)", 20.0)  # sin otra fuente
     assert lows[2][0] == 5.0 and lows[2][2] == "GG.deals"
     assert lows[3][0] == 9.0 and lows[3][2].startswith("Mendeley")
+    assert lows[4] == (7.96, None, "GG.deals", 39.99)  # se compara la proporción, no los dólares: Mendeley no lo pisa
     store.close()
