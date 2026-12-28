@@ -16,6 +16,7 @@ El código del proyecto. Volver al [README principal](../../README.md). La web t
 | `datasets.py` | Importadores de datasets públicos (Hugging Face, Mendeley, SteamCozy). |
 | `deck.py` | Calificación de Valve para Steam Deck de cada juego. |
 | `engagement.py` | Avance de cada integrante en los juegos de historia (horas contra lo estimado) y logros de Steam. |
+| `recommend.py` | Qué juegos de la lista de deseos le van a cada integrante, según lo que juega y termina (etiquetas de usuario de Steam). |
 | `web/`, `webapp.py` | La web y su servidor. |
 | `report.py`, `pdf.py` | Salidas de texto/CSV y el PDF para compartir. |
 
@@ -41,6 +42,15 @@ La ficha de un juego trae la lista de sus DLC (`type`, `dlc` y, en un DLC, `full
 La web las muestra como chips en cada juego: reseñas (en rojo si son < 70% con ≥ 50 reseñas), mínimo histórico (verde si el precio de hoy lo iguala) y "Más barato en X" cuando otra tienda le gana a Steam. Sin clave de ITAD, el mínimo de CheapShark alimenta el veredicto COMPRAR (ver arriba); con clave se usa el historial de ITAD. Las reseñas son solo informativas.
 
 CheapShark limita las consultas, así que se piden de a una por segundo y hasta 300 por día (el total se descuenta entre todos los syncs del día). Los juegos pendientes (o con datos más viejos) van primero, y la lista completa se arma en unos días. Si CheapShark bloquea (HTTP 429) no se reintenta ni se vuelve a consultar por 2 horas.
+
+## Recomendaciones por perfil
+
+`recommend.py` ordena la lista de deseos para cada integrante según lo que esa persona juega de verdad.
+
+- **Etiquetas de usuario** (`IStoreBrowseService/GetItems` con `include_tag_count`, y los nombres en `IStoreService/GetTagList`; ambos públicos, sin clave): las 20 etiquetas más votadas de cada juego de la lista y de lo que cada integrante jugó (género fino, ambientación, estilo). El `sync` las pide en lotes de 50 y las renueva cada 30 días.
+- **Perfil**: cada juego de la biblioteca suma sus etiquetas y su estudio con un peso según el uso: un juego sin tocar no cuenta; uno de historia pesa desde 0,15 hasta 1 (terminado, ver [Avance e interés](#avance-e-interés)); los demás, las horas en escala logarítmica (100 h = máximo). Las etiquetas raras valen más que las comunes (idf).
+- **Afinidad** = coseno entre ese perfil y las etiquetas del juego, reescalada a 0–100 % contra el mejor candidato de esa persona. Quedan afuera lo que ya tiene y los DLC. La web muestra los 25 mejores por integrante, por qué (los dos juegos de su biblioteca que más se le parecen y las etiquetas en común) y quién más lo quiere; en la ficha de cada juego, a quiénes les va a gustar (60 % o más).
+- No mira el precio: es un orden de gustos. El veredicto de cada juego sigue yendo aparte.
 
 ## Avance e interés
 
@@ -87,7 +97,7 @@ Tablas:
 | `game_details` | ficha de Steam de cada juego (JSON): portada, géneros, categorías, DLC |
 | `purchase_history` | transacciones de cada integrante, importadas de `data/purchases/` |
 | `member_steam_achievements` | logros de Steam desbloqueados y totales de cada integrante en cada juego |
-| `external_data` | reseñas, Steam Deck, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
+| `external_data` | reseñas, Steam Deck, etiquetas de usuario, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
 | `dataset_catalog`, `dataset_prices` | datasets públicos: ficha de cada juego y precios diarios (US$), por fuente |
 
 ## Fuentes y límites

@@ -35,6 +35,7 @@ from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
 from .deck import fetch_deck
 from .engagement import build_engagement
+from .recommend import build_recommendations
 from .steam import (
     INFO_BATCH,
     PRICE_BATCH,
@@ -46,6 +47,8 @@ from .steam import (
     fetch_player_achievements,
     fetch_prices,
     fetch_reviews,
+    fetch_tag_names,
+    fetch_tags,
     fetch_wishlist,
 )
 from .web import build_site
@@ -330,6 +333,8 @@ def _sync_dlc(store: Store, http: httpx.Client, country: str, now: datetime, for
 
 REVIEWS_MAX_AGE = timedelta(days=7)
 DECK_MAX_AGE = timedelta(days=30)  # la calificación de Steam Deck casi no cambia
+TAGS_MAX_AGE = timedelta(days=30)  # las etiquetas de usuario se mueven despacio
+TAG_NAMES = 0  # appid reservado para guardar el nombre de cada etiqueta
 DECK_PER_SYNC = 300  # consultas por sync (es de a un juego); el resto queda para el próximo
 DECK_PAUSE = 0.4
 ACHIEVEMENTS_MAX_AGE = timedelta(days=14)  # los logros de lo que se jugó hace poco se piden de nuevo cada día
@@ -418,6 +423,29 @@ def _sync_deck(store: Store, http: httpx.Client, now: datetime) -> None:
     console.print(f"Steam Deck: [bold]{saved}[/] juegos consultados" + (f" ({left} pendientes para el próximo sync)." if left else "."))
 
 
+def _sync_tags(store: Store, http: httpx.Client, country: str, now: datetime) -> None:
+    """Etiquetas de usuario (género fino, ambientación, estilo) de la lista de deseos y de lo que cada
+    integrante jugó: alimentan las recomendaciones. Se renuevan cada 30 días; si Steam falla se sigue sin ellas."""
+    appids = {g.appid for g in store.wishlist_games()}
+    appids |= {r[1] for r in store.member_playtime() if r[3]}
+    known = store.external("tags")
+    pending = sorted(a for a in appids if a not in known or now - known[a][1] >= TAGS_MAX_AGE)
+    if not pending:
+        return
+    try:
+        names = store.external("tag_names").get(TAG_NAMES)
+        if names is None or now - names[1] >= TAGS_MAX_AGE:
+            store.save_external(TAG_NAMES, "tag_names", {"names": {str(k): v for k, v in fetch_tag_names(http).items()}}, now)
+        with console.status(f"Bajando etiquetas de {len(pending)} juegos..."):
+            found = fetch_tags(http, pending, country)
+    except httpx.HTTPError:
+        console.print("[yellow]Steam cortó las consultas de etiquetas; se piden en el próximo sync.[/]")
+        return
+    for appid in pending:  # [] = sin etiquetas todavía; se reintenta en 30 días
+        store.save_external(appid, "tags", {"tags": found.get(appid, [])}, now)
+    console.print(f"Etiquetas actualizadas: [bold]{len(found)}[/] juegos de {len(pending)}.")
+
+
 def _sync_external(
     store: Store, http: httpx.Client, country: str, now: datetime, ggdeals_key: str | None = None
 ) -> None:
@@ -438,6 +466,7 @@ def _sync_external(
             console.print(f"Reseñas actualizadas: [bold]{len(found)}[/] con reseñas de {len(pending)} juegos.")
 
     _sync_deck(store, http, now)
+    _sync_tags(store, http, country, now)
 
     if ggdeals_key:
         _sync_ggdeals(store, http, ggdeals_key, appids, now)
@@ -715,6 +744,28 @@ def _engagement(store: Store, today: date) -> dict:
     )
 
 
+def _recommendations(store: Store, reports, details: dict, dlc_map: dict) -> dict | None:
+    """Qué juegos de la lista de deseos le van a cada integrante, según lo que juega y termina."""
+    tags = {a: d.get("tags") or [] for a, (d, _) in store.external("tags").items()}
+    names = {int(k): v for k, v in (store.external("tag_names").get(0, ({}, None))[0].get("names") or {}).items()}
+    if not any(tags.values()):
+        return None
+    rows = store.member_playtime()
+    appids = list({r[1] for r in rows} | {r.appid for r in reports})
+    return build_recommendations(
+        members=store.members(),
+        rows=rows,
+        wishlists=store.member_wishlists(),
+        tags=tags,
+        tag_names=names,
+        details=details,
+        catalog=store.catalog_for(appids),
+        titles=store.titles(),
+        wishlist_games={r.appid: {"verdict": r.verdict} for r in reports},
+        dlc=set(dlc_map),
+    )
+
+
 def _achievements(store: Store, reports, library_prices: dict, settings: Settings | None = None) -> dict | None:
     """Aporte y uso cruzado por integrante; el precio de lista sale de la wishlist y de las fotos."""
     prices = {a: p.regular or p.price for a, p in library_prices.items()}
@@ -855,9 +906,11 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         achievements = _achievements(store, reports, library_prices, settings)
         purchases = _purchases_payload(store, settings, getattr(args, "purchases_path", ""), getattr(args, "fx_kind", None))
         names = {a: d.get("name") for a, (d, _) in store.external(DLC_NAMES).items()}
+        dlc_map = build_dlc_map(details, names)
+        recommendations = _recommendations(store, reports, details, dlc_map)
         base_titles = {**store.titles(), **{a: d["name"] for a, d in details.items() if d and d.get("name")}}
         owned_appids = {a for lib in store.member_libraries().values() for a in lib}
-        dlc = annotate_games((purchases or {}).get("games") or [], build_dlc_map(details, names), base_titles, owned_appids)
+        dlc = annotate_games((purchases or {}).get("games") or [], dlc_map, base_titles, owned_appids)
     finally:
         store.close()
     rates, fetched_at = get_rates(settings.db_path.parent / "fx.json", utcnow(), make_client)
@@ -874,6 +927,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         history=history,
         playtime=playtime,
         engagement=engagement,
+        recommendations=recommendations,
         owned_hours=owned_hours,
         library_prices=library_prices,
         achievements=achievements,

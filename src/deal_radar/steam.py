@@ -230,3 +230,32 @@ def fetch_reviews(client: httpx.Client, appids: list[int], country: str) -> dict
                 "percent": int(summary.get("percent_positive") or 0),
             }
     return result
+
+
+TAG_LIST_URL = "https://api.steampowered.com/IStoreService/GetTagList/v1/"
+TAGS_PER_APP = 20  # las etiquetas más votadas por los usuarios; el resto es ruido
+
+
+def fetch_tags(client: httpx.Client, appids: list[int], country: str) -> dict[int, list[list[int]]]:
+    """Etiquetas de usuario de la tienda (sin clave): [[tagid, peso], ...] ordenadas por votos.
+    Solo aparecen los juegos que tienen etiquetas."""
+    result: dict[int, list[list[int]]] = {}
+    for i in range(0, len(appids), INFO_BATCH):
+        batch = appids[i : i + INFO_BATCH]
+        payload = {
+            "ids": [{"appid": a} for a in batch],
+            "context": {"language": "spanish", "country_code": country},
+            "data_request": {"include_tag_count": TAGS_PER_APP},
+        }
+        data = request_json(client, "GET", BROWSE_URL, params={"input_json": json.dumps(payload)})
+        for item in (data.get("response") or {}).get("store_items") or []:
+            tags = [[int(t["tagid"]), int(t.get("weight") or 0)] for t in item.get("tags") or [] if t.get("tagid")]
+            if item.get("success") in (1, None) and tags:
+                result[int(item["appid"])] = tags
+    return result
+
+
+def fetch_tag_names(client: httpx.Client, language: str = "spanish") -> dict[int, str]:
+    """Nombre de cada etiqueta (id → «Metroidvania», «Mundo abierto»...)."""
+    data = request_json(client, "GET", TAG_LIST_URL, params={"language": language})
+    return {int(t["tagid"]): t["name"] for t in (data.get("response") or {}).get("tags") or [] if t.get("name")}
