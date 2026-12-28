@@ -296,6 +296,11 @@ def test_settings_validate_and_rebuild_on_min_cut_change(server):
     assert call(port, "POST", "/api/settings", {"fx_kind": "euro"})[0] == 400
     assert call(port, "POST", "/api/settings", {"purchases_path": "no/existe.html"})[0] == 400
     assert call(port, "POST", "/api/settings", {"purchases_path": ""})[0] == 200
+    assert call(port, "GET", "/api/status")[1]["settings"]["uses_deck"] is False
+    n = len(built)
+    assert call(port, "POST", "/api/settings", {"uses_deck": True})[0] == 200 and len(built) == n + 1  # cambia los veredictos: rearma
+    assert app.uses_deck() and call(port, "GET", "/api/status")[1]["settings"]["uses_deck"] is True
+    assert call(port, "POST", "/api/settings", {"uses_deck": True})[0] == 200 and len(built) == n + 1  # sin cambio, no rearma
 
 
 def test_lan_mode_needs_the_admin_token_only_for_remote_clients(server, monkeypatch):

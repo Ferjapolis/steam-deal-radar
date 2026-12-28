@@ -56,6 +56,8 @@ uv run deal-radar sync --full         # re-baja todo el historial
 | **POCOS DATOS** | Juego nuevo o con menos de 2 estacionales en su historial. |
 | **SIN DATOS** | IsThereAnyDeal no lo tiene. |
 
+**Steam Deck (opcional).** Si en *Ajustes* marcás «Jugamos en Steam Deck», un juego que Valve califica como no compatible deja de figurar como COMPRAR y pasa a ESPERAR (el motivo empieza con «No compatible con Steam Deck» y conserva el precio y el mínimo). Solo se toca a los COMPRAR; jugable, verificado y sin calificar no cambian nada. Apagado, el veredicto depende solo del precio. Con la lista familiar de hoy mueve 36 de los 372 COMPRAR. Lo leen también `report` y `pdf` (del mismo archivo `data/web_settings.json`).
+
 ## Grupo familiar
 
 Para cruzar lo que desea cada integrante con lo que el grupo ya tiene:

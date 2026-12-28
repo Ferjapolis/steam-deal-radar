@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 from rich.console import Console
 
-from .analysis import GameReport, analyze_game, sort_reports
+from .analysis import GameReport, analyze_game, apply_deck, sort_reports
 from .calendar import load_calendar, upcoming
 from .config import Settings
 from .family import FamilyInsights, build_family
@@ -518,6 +518,7 @@ def _build_reports(settings: Settings, args: argparse.Namespace, today: date) ->
     store = Store(settings.db_path)
     try:
         lows = _known_lows(store)
+        deck = {a: d.get("category") for a, (d, _) in store.external("deck").items()} if _uses_deck(settings, args) else {}
         reports = []
         for game in store.wishlist_games():
             key = snapshot_key(game.appid) if snapshots else game.itad_id
@@ -538,10 +539,23 @@ def _build_reports(settings: Settings, args: argparse.Namespace, today: date) ->
                     known_regular=lows[game.appid][3] if game.appid in lows else None,
                 )
             )
+            apply_deck(reports[-1], deck.get(game.appid))
     finally:
         store.close()
 
     return sort_reports(reports)
+
+
+def _uses_deck(settings: Settings, args: argparse.Namespace) -> bool:
+    """¿El grupo juega en Steam Deck? Lo decide el ajuste de la web (data/web_settings.json) o, si el comando lo trae, `args.uses_deck`."""
+    explicit = getattr(args, "uses_deck", None)
+    if explicit is not None:
+        return bool(explicit)
+    try:
+        saved = json.loads((settings.db_path.parent / "web_settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(saved.get("uses_deck")) if isinstance(saved, dict) else False
 
 
 def _known_lows(store: Store) -> dict[int, tuple[float, date | None, str, float]]:
@@ -814,7 +828,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
     env_path = Path(args.env)
 
     def rebuild(min_cut: int, fx_kind: str) -> None:
-        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut, "fx_kind": fx_kind, "purchases_path": app.purchases_path()}))
+        _build_web(Settings.from_env(env_path), argparse.Namespace(**{**vars(args), "min_cut": min_cut, "fx_kind": fx_kind, "purchases_path": app.purchases_path(), "uses_deck": app.uses_deck()}))
 
     app = WebApp(
         env_path=env_path,
@@ -824,7 +838,7 @@ def cmd_web(settings: Settings, args: argparse.Namespace) -> int:
         lan=args.lan,
         token=os.environ.get("WEB_ADMIN_TOKEN") or None,
     )
-    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut(), "fx_kind": app.fx_kind(), "purchases_path": app.purchases_path()}))
+    app.out_dir = _build_web(settings, argparse.Namespace(**{**vars(args), "min_cut": app.min_cut(), "fx_kind": app.fx_kind(), "purchases_path": app.purchases_path(), "uses_deck": app.uses_deck()}))
     try:
         serve_app(app, args.port, open_browser=not args.no_open)
     except OSError as exc:

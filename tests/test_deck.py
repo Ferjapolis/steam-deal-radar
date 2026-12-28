@@ -53,3 +53,46 @@ def test_sync_deck_asks_only_what_is_old_or_missing_and_keeps_going_after_a_cut(
         cli._sync_deck(store, http, now)  # Steam corta: no rompe y deja lo que ya había
     assert store.external("deck")[20][0] == {"category": 3}
     store.close()
+
+
+def test_apply_deck_only_demotes_buy_verdicts_of_unsupported_games():
+    from deal_radar.analysis import GameReport, Verdict, apply_deck
+
+    def report(verdict):
+        return GameReport(appid=1, title="X", priority=None, verdict=verdict, reason="−75% ahora (US$5,00)")
+
+    buy = report(Verdict.BUY)
+    assert apply_deck(buy, 1) and buy.verdict == Verdict.WAIT and "No compatible con Steam Deck" in buy.reason and "−75% ahora" in buy.reason
+    for category in (None, 0, 2, 3):  # jugable, verificado y sin calificar no tocan nada
+        untouched = report(Verdict.BUY)
+        assert not apply_deck(untouched, category) and untouched.verdict == Verdict.BUY
+    wait = report(Verdict.UNLIKELY)  # solo se tocan los COMPRAR
+    assert not apply_deck(wait, 1) and wait.verdict == Verdict.UNLIKELY
+
+
+def test_build_reports_demotes_unsupported_only_when_the_group_uses_deck(tmp_path, monkeypatch):
+    import argparse
+    import json
+    from datetime import date
+
+    from deal_radar.analysis import GameReport, Verdict
+    from deal_radar.config import Settings
+
+    store = Store(tmp_path / "x.duckdb")
+    store.con.execute("INSERT INTO games (appid, on_wishlist, title) VALUES (1, TRUE, 'A'), (2, TRUE, 'B')")
+    store.save_external(1, "deck", {"category": 1}, datetime(2026, 12, 1))
+    store.save_external(2, "deck", {"category": 3}, datetime(2026, 12, 1))
+    store.close()
+    monkeypatch.setattr(cli, "analyze_game", lambda **kw: GameReport(appid=kw["appid"], title=kw["title"], priority=None, verdict=Verdict.BUY, reason="barato"))
+    settings = Settings(None, None, None, None, tmp_path / "family.toml", "AR", "2018-01-01T00:00:00Z", tmp_path / "x.duckdb", tmp_path / "cal.csv")
+    (tmp_path / "cal.csv").write_text("name,kind,start_date,end_date,status\n", encoding="utf-8")
+    args = argparse.Namespace(min_cut=50, lookback=6)
+
+    def verdicts():
+        return {r.appid: r.verdict for r in cli._build_reports(settings, args, date(2026, 12, 28))}
+
+    assert verdicts() == {1: Verdict.BUY, 2: Verdict.BUY}  # sin el ajuste todo igual
+    (tmp_path / "web_settings.json").write_text(json.dumps({"uses_deck": True}), encoding="utf-8")
+    assert verdicts() == {1: Verdict.WAIT, 2: Verdict.BUY}  # con el ajuste, solo el no compatible baja
+    args.uses_deck = False  # lo que traiga el comando manda sobre el archivo
+    assert verdicts() == {1: Verdict.BUY, 2: Verdict.BUY}

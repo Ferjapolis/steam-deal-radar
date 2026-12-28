@@ -279,6 +279,20 @@ def _decide(r: GameReport, *, min_cut: int, observations: int) -> None:
         r.reason = "No tuvo descuento en las últimas ofertas estacionales."
 
 
+DECK_UNSUPPORTED = 1  # `resolved_category` de Valve: 1 no compatible, 2 jugable, 3 verificado, 0 sin calificar
+
+
+def apply_deck(r: GameReport, category: int | None) -> bool:
+    """Si el grupo juega en Steam Deck, un juego que Valve califica como no compatible deja de figurar como COMPRAR
+    (pasa a ESPERAR, con el motivo original a la vista): un buen precio no compensa un juego que no corre en la
+    consola. Solo toca los COMPRAR; el resto del veredicto sigue siendo cuestión de precio. Devuelve si cambió algo."""
+    if category != DECK_UNSUPPORTED or r.verdict != Verdict.BUY:
+        return False
+    r.verdict = Verdict.WAIT
+    r.reason = f"No compatible con Steam Deck (Valve), aunque el precio acompaña: {r.reason}"
+    return True
+
+
 def _money(currency: str):
     symbol = "US$" if currency == "USD" else f"{currency} "
 
