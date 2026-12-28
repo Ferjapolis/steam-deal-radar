@@ -148,6 +148,9 @@
   nav button { flex: none; white-space: nowrap; }
   .tscroll { max-width: 100%; overflow-x: auto; }
   .bars + .tscroll, .bars + p { margin-top: 12px; }
+  .cols2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 14px; align-items: start; }
+  .cols2 > .full { grid-column: 1 / -1; }
+  @media (max-width: 900px) { .cols2 { grid-template-columns: minmax(0, 1fr); } }
   .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 0 14px; align-items: start; }
   .radar { display: block; width: 100%; max-width: 560px; margin: 0 auto; touch-action: pan-y; }
   .radar .ring, .radar .spoke { fill: none; stroke: var(--line); stroke-width: 1; }
@@ -1784,10 +1787,12 @@
   function buildAnProfile(box) {
     if (box.dataset.built) return;
     box.dataset.built = "1";
-    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildPlan(), buildBacklog(), buildValidation(), buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
-    const nodes = [];
-    for (const group of [top, more, wide]) if (group.length) { const pair = el("div", "", "pair"); pair.append(...group); nodes.push(pair); }
-    box.replaceChildren(...(nodes.length ? nodes : [el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")]));
+    const engagement = buildEngagement();
+    engagement?.classList.add("full");  // la tarjeta de avance ocupa las dos columnas
+    const cards = [buildRadar(), buildHeatmap(), buildGenreBalance(), buildCoverage(), buildPlan(), buildBacklog(), engagement, buildRecommendations(), buildDiscoveries(), buildValidation()].filter(Boolean);
+    const grid = el("div", "", "cols2");
+    grid.append(...cards);
+    box.replaceChildren(cards.length ? grid : el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted"));
   }
 
   // ---------- Análisis: cuatro grupos
