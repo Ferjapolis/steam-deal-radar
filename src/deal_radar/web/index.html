@@ -248,6 +248,11 @@
   .msg { font: 500 .8rem var(--mono); margin: 6px 0 0; min-height: 1.2em; }
   .msg.bad { color: var(--hard); }
   .msg.ok { color: var(--buy); }
+  .member-preview { margin-top: 8px; }
+  .member-preview p { margin: 0 0 4px; }
+  .checks { list-style: none; margin: 0; padding: 0; font: 500 .8rem var(--mono); }
+  .checks li.ok { color: var(--buy); }
+  .checks li.bad { color: var(--hard); }
   pre.log { background: var(--navy); color: #d9dcea; font: 400 .76rem/1.5 var(--mono); padding: 10px 12px; margin: 8px 0 0; max-height: 260px; overflow: auto; white-space: pre-wrap; border: 2px solid var(--ink); }
   .stat { font: 500 .85rem var(--mono); margin: 4px 0; }
   .stat b { font-weight: 700; }
@@ -2195,7 +2200,7 @@
     saveAuto.onclick = () => guard(autoMsg, () => api("/api/settings", { method: "POST", body: JSON.stringify({ auto_enabled: auto.checked, auto_time: time.value }) }), "Guardado.");
     const autoRow = el("div", "", "form");
     autoRow.append(field("Sync automático una vez al día", auto), field("a las", time), saveAuto);
-    const note = el("p", `Corre solo mientras esta web esté abierta, y no repite si ya hubo un sync correcto ese día${st.auto.next ? ` (próximo: ${when(st.auto.next)})` : ""}. Para que corra aunque la web esté cerrada, usá la tarea programada de Windows del README.`, "muted");
+    const note = el("p", `Corre solo mientras esta web esté abierta, y no repite si ya hubo un sync correcto ese día${st.auto.next ? ` (próximo: ${when(st.auto.next)})` : ""}. Para que corra aunque la web esté cerrada, usá la tarea programada de Windows (scripts/README.md).`, "muted");
     cards.push(card("Sincronización", status, button, syncMsg, log, el("h4", "Automático"), autoRow, autoMsg, note));
     refreshSync(st);
 
@@ -2216,20 +2221,44 @@
     const memberMsg = el("p", "", "msg");
     const nameIn = Object.assign(el("input"), { type: "text", placeholder: "Nombre", maxLength: 40, className: "" });
     const profileIn = Object.assign(el("input"), { type: "text", placeholder: "Link del perfil, alias o SteamID64" });
+    const find = el("button", "Buscar", "primary");
     const add = el("button", "Agregar", "primary");
+    add.type = "button"; add.hidden = true;
+    const preview = el("div", "", "member-preview");
     const addForm = el("form", "", "form");
     profileIn.className = "grow";
-    addForm.append(nameIn, profileIn, add);
+    addForm.append(nameIn, profileIn, find, add);
+    const forget = () => { add.hidden = true; preview.replaceChildren(); };
+    profileIn.oninput = forget;
+    // Buscar: steamid.io + qué se puede leer del perfil; recién después aparece Agregar
     addForm.onsubmit = async (event) => {
       event.preventDefault();
+      forget();
+      find.disabled = true;
+      say(memberMsg, "Buscando…");
+      try {
+        const info = await api("/api/members/lookup", { method: "POST", body: JSON.stringify({ profile: profileIn.value }) });
+        say(memberMsg, "");
+        if (!nameIn.value.trim() && info.name) nameIn.value = info.name;
+        const mark = (c) => (c.ok === true ? "✓" : c.ok === false ? "✕" : "?");
+        const line = (label, c) => el("li", `${mark(c)} ${label}: ${c.ok === true ? `${c.count} juegos` : c.detail}`, c.ok === true ? "ok" : c.ok === false ? "bad" : "muted");
+        const list = el("ul", "", "checks");
+        list.append(line("Wishlist", info.checks.wishlist), line("Biblioteca", info.checks.library));
+        preview.append(el("p", `${info.name || "Sin nombre público"} · …${info.id_tail} · encontrado en ${info.source}`), list);
+        if (info.already) say(memberMsg, "Ese perfil ya está en el grupo.", "bad");
+        else add.hidden = false;
+      } catch (error) { say(memberMsg, error.message, "bad"); }
+      find.disabled = false;
+    };
+    add.onclick = async () => {
       add.disabled = true;
       const ok = await guard(memberMsg, () => api("/api/members", { method: "POST", body: JSON.stringify({ name: nameIn.value, profile: profileIn.value }) }));
       add.disabled = false;
       if (ok) { nameIn.value = profileIn.value = ""; await buildSettings(); say($("settings-body").querySelector(".member-msg"), "Agregado. Corré un sync para traer su wishlist y su biblioteca.", "ok"); }
     };
     memberMsg.classList.add("member-msg");
-    cards.push(card("Integrantes", scrollable(rows), el("h4", "Agregar"), addForm, memberMsg,
-      el("p", "Pegá el link de su perfil de Steam (steamcommunity.com/id/…). Su wishlist y \"Detalles del juego\" tienen que estar en Público.", "muted")));
+    cards.push(card("Integrantes", scrollable(rows), el("h4", "Agregar"), addForm, preview, memberMsg,
+      el("p", "Pegá el link de su perfil de Steam (steamcommunity.com/id/…), el alias o el SteamID64 y tocá Buscar: se resuelve con steamid.io y se comprueba que su wishlist y su biblioteca se puedan leer (\"Detalles del juego\" en Público).", "muted")));
 
     // ajustes generales
     const cut = Object.assign(el("input"), { type: "number", min: 1, max: 95, value: st.settings.min_cut });

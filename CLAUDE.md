@@ -1,6 +1,6 @@
 # steam-deal-radar: contexto para Claude
 
-Guía para quien (persona o Claude) trabaje en este repo. El detalle de uso está en [README.md](README.md); acá va la idea, cómo está armado y lo que conviene saber antes de tocar nada. Idioma del proyecto: **español rioplatense** (código en inglés, textos, mensajes y commits en español).
+Guía para quien (persona o Claude) trabaje en este repo. El detalle de uso está en [README.md](README.md) y en el README de cada carpeta ([data/](data/README.md), [scripts/](scripts/README.md), [src/deal_radar/](src/deal_radar/README.md), [web/](src/deal_radar/web/README.md), [tests/](tests/README.md), [docs/](docs/README.md)); acá va la idea, cómo está armado y lo que conviene saber antes de tocar nada. Idioma del proyecto: **español rioplatense** (código en inglés, textos, mensajes y commits en español).
 
 ## La idea
 
@@ -23,6 +23,7 @@ Python 3.12, [uv](https://docs.astral.sh/uv/), DuckDB, httpx, rich, openpyxl. Pa
 | `db.py` | Esquema DuckDB y la clase `Store` (todas las consultas). Una sola base: `data/deal_radar.duckdb`. |
 | `steam.py`, `itad.py`, `cheapshark.py`, `ggdeals.py`, `fx.py` | Clientes de datos: Steam (wishlist, biblioteca, fichas, reseñas, nombres), IsThereAnyDeal (hoy suspendido), CheapShark, GG.deals y cotización del dólar. |
 | `analysis.py`, `history.py`, `calendar.py` | El modelo de proyección (veredictos COMPRAR/ESPERAR/DIFÍCIL), la evolución entre syncs y las ofertas estacionales (`data/sales_calendar.csv`). |
+| `profiles.py` | Alta de integrantes: resuelve alias/SteamID64 con steamid.io (HTML, sin API; cae a Steam si cambia) y chequea wishlist/biblioteca antes de agregar. |
 | `family.py`, `playtime.py`, `achievements.py`, `dlc.py` | Grupo familiar (cobertura por Préstamo familiar, sagas, interés), horas y costo por hora, logros internos y emparejado de DLC con su juego base. |
 | `purchases.py`, `purchases_import.py`, `purchases_fx.py`, `invested.py` | Historial de compras (HTML de Steam o planilla `.xlsx`), regalos, conversión a pesos y reporte de lo invertido. |
 | `datasets.py` | Importadores de datasets públicos (Hugging Face, Mendeley) a `dataset_catalog` y `dataset_prices`. Cada formato está comentado ahí. |

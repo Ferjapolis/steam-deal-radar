@@ -17,7 +17,6 @@ import subprocess
 import sys
 import threading
 import webbrowser
-import xml.etree.ElementTree as ET
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -30,6 +29,7 @@ import httpx
 from .config import Member, Settings
 from .fx import DEFAULT_KIND, KINDS, NONE
 from .http import make_client
+from .profiles import check_profile, find_profile
 
 KEY_NAMES = ("STEAM_API_KEY", "ITAD_API_KEY", "GGDEALS_API_KEY")
 LOG_LINES = 400
@@ -61,25 +61,8 @@ def resolve_profile(http: httpx.Client, kind: str, value: str, api_key: str | No
     """(steamid64, nombre del perfil si se conoce). Los errores no incluyen la URL (llevaría la clave)."""
     if kind == "id":
         return value, None
-    try:
-        if api_key:
-            response = http.get(
-                "https://api.steampowered.com/ISteamUser/ResolveVanityURL/v1/",
-                params={"key": api_key, "vanityurl": value},
-            )
-            response.raise_for_status()
-            found = response.json().get("response", {})
-            if found.get("success") == 1 and re.fullmatch(r"\d{17}", str(found.get("steamid", ""))):
-                return str(found["steamid"]), None
-        response = http.get(f"https://steamcommunity.com/id/{value}", params={"xml": 1})
-        response.raise_for_status()
-        root = ET.fromstring(response.text)
-    except (httpx.HTTPError, ET.ParseError, ValueError):
-        raise LookupError("No pude consultar Steam para resolver ese perfil; probá con el SteamID64.") from None
-    steamid = (root.findtext("steamID64") or "").strip()
-    if not re.fullmatch(r"\d{17}", steamid):
-        raise LookupError("Steam no encontró ese perfil (revisá el alias o que el perfil sea público).")
-    return steamid, (root.findtext("steamID") or "").strip() or None
+    profile = find_profile(http, kind, value, api_key)
+    return profile.steamid64, profile.name
 
 
 def clean_name(name: str) -> str:
@@ -361,6 +344,21 @@ class WebApp:
         write_members(settings.family_path, [*members, new])
         return new
 
+    def lookup_member(self, profile: str) -> dict:
+        """Busca un perfil y comprueba qué se puede leer de él, sin agregarlo todavía."""
+        kind, value = parse_profile(profile)
+        settings = self.settings()
+        with make_client(timeout=20) as http:
+            found = find_profile(http, kind, value, settings.steam_api_key)
+            checks = check_profile(http, found.steamid64, settings.steam_api_key)
+        return {
+            "name": found.name,
+            "id_tail": found.steamid64[-4:],
+            "source": found.source,
+            "checks": checks,
+            "already": any(m.steamid == found.steamid64 for m in self.members()),
+        }
+
     def remove_member(self, name: str) -> None:
         members = self.members()
         kept = [m for m in members if m.name != name]
@@ -484,6 +482,8 @@ def make_handler(app: WebApp, directory: Path):
             if path == "/api/sync":
                 started = app.start_sync("manual")
                 return (202, {"started": True}) if started else (409, {"error": "Ya hay un sync en curso."})
+            if path == "/api/members/lookup":
+                return 200, app.lookup_member(str(body.get("profile", "")))
             if path == "/api/members":
                 member = app.add_member(str(body.get("name", "")), str(body.get("profile", "")))
                 return 201, {"name": member.name}

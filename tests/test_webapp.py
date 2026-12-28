@@ -41,7 +41,8 @@ def test_resolve_profile_uses_xml_without_key_and_hides_the_key_in_errors():
 
     client = httpx.Client(transport=httpx.MockTransport(handler))
     assert resolve_profile(client, "vanity", "ejemplo", None) == (ID, "Niko")
-    assert seen[0].host == "steamcommunity.com" and seen[0].params["xml"] == "1"
+    assert seen[0].host == "steamid.io"  # primero steamid.io; como no entiende la respuesta, sigue con Steam
+    assert seen[-1].host == "steamcommunity.com" and seen[-1].params["xml"] == "1"
     assert resolve_profile(client, "id", ID2, None) == (ID2, None)
 
     boom = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
@@ -201,6 +202,30 @@ def test_add_and_remove_members(server, monkeypatch):
     assert call(port, "DELETE", "/api/members/Niko", {})[0] == 404
     assert call(port, "DELETE", "/api/members/Fer", {})[0] == 400  # no puede quedar vacío
     assert "Niko" not in (tmp / "family.toml").read_text(encoding="utf-8")
+
+
+def test_lookup_member_checks_the_profile_before_adding(server, monkeypatch):
+    app, port, _, tmp = server()
+
+    def handler(request):
+        if request.url.host == "steamid.io":
+            return httpx.Response(200, text=(
+                '<code>interpreted as <code>customURL</code>'
+                f'<dt>steamID64</dt><dd><a href="https://steamid.io/lookup/{ID2}">{ID2}</a></dd>'
+                '<a title="add Niko to your Steam friends">add friend</a>'))
+        if "GetWishlist" in request.url.path:
+            return httpx.Response(200, json={"response": {"items": [{"appid": 10}]}})
+        return httpx.Response(200, json={"response": {}})
+
+    monkeypatch.setattr(webapp, "make_client", lambda timeout=15: httpx.Client(transport=httpx.MockTransport(handler)))
+    code, body = call(port, "POST", "/api/members/lookup", {"profile": "https://steamcommunity.com/id/ejemplo"})
+    assert code == 200
+    assert body["name"] == "Niko" and body["id_tail"] == ID2[-4:] and body["source"] == "steamid.io" and body["already"] is False
+    assert body["checks"]["wishlist"] == {"ok": True, "count": 1}
+    assert body["checks"]["library"]["ok"] is None  # sin STEAM_API_KEY no se puede comprobar
+    assert ID2 not in json.dumps(body)  # el SteamID64 completo no sale del servidor
+    assert "Niko" not in (tmp / "family.toml").read_text(encoding="utf-8")  # buscar no agrega nada
+    assert call(port, "POST", "/api/members/lookup", {"profile": "###"})[0] == 400
 
 
 def test_keys_are_write_only_and_validated(server):
