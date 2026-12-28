@@ -40,6 +40,16 @@ def _vector(tags: list[list[int]] | None, developers: list[str] | None, idf: dic
     return vec
 
 
+def make_idf(appids, tags: dict[int, list[list[int]]], developers_of) -> dict[str, float]:
+    """Rareza de cada etiqueta y de cada estudio entre los juegos que se comparan: lo raro dice más del gusto."""
+    appids = list(appids)
+    docs = len([a for a in appids if tags.get(a)]) or 1
+    freq: Counter = Counter()
+    for appid in appids:
+        freq.update({f"t{t}" for t, _ in (tags.get(appid) or [])[:20]} | {f"d:{d}" for d in developers_of(appid) or []})
+    return {k: math.log((1 + docs) / (1 + n)) + 1.0 for k, n in freq.items()}
+
+
 def wilson(positive: int, negative: int, z: float = 1.96) -> float:
     """Cota inferior del % de reseñas positivas: 95 % de 20 reseñas vale menos que 95 % de 20.000."""
     n = positive + negative
@@ -107,13 +117,7 @@ def build_recommendations(
     titles = {**{r[1]: r[2] for r in rows if r[2]}, **titles}  # los juegos de la biblioteca que no están en la lista traen su nombre en la fila
     pool = pool or {}
     universe = set(wishlist_games) | {r[1] for r in rows if r[3]} | set(pool)
-    docs = len([a for a in universe if tags.get(a)]) or 1
-    freq: Counter = Counter()
-    for appid in universe:
-        devs = (details.get(appid) or {}).get("developers") or (pool.get(appid) or {}).get("developers") or []
-        keys = {f"t{t}" for t, _ in (tags.get(appid) or [])[:20]} | {f"d:{d}" for d in devs}
-        freq.update(keys)
-    idf = {k: math.log((1 + docs) / (1 + n)) + 1.0 for k, n in freq.items()}
+    idf = make_idf(universe, tags, lambda a: (details.get(a) or {}).get("developers") or (pool.get(a) or {}).get("developers") or [])
 
     def vec(appid: int) -> dict[str, float]:
         devs = (details.get(appid) or {}).get("developers") or (pool.get(appid) or {}).get("developers")
@@ -202,3 +206,4 @@ def build_recommendations(
         "discover": found,
         "fit": {a: sorted(v, key=lambda x: -x["fit"])[:3] for a, v in fit.items()},
     }
+

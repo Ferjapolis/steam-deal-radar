@@ -18,7 +18,8 @@ from .family import FamilyInsights, build_family
 from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
-from .purchases import hours_per_money, load_json, read_history, summarize
+from .backtest import run_backtest
+from .purchases import hours_per_money, load_json, normalize_title, read_history, summarize
 from .purchases_import import clean, purchases_dir, read_gifts_to, set_gift_recipient, to_doc, write_doc
 from .achievements import build_achievements
 from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
@@ -1336,6 +1337,62 @@ def cmd_invested(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_validate(settings: Settings, args: argparse.Namespace) -> int:
+    """¿Los perfiles aciertan? Mide, con lo que cada integrante ya jugó, si la afinidad separa lo que juega de lo que compró y no tocó."""
+    from rich.table import Table
+
+    if not _has_data(settings):
+        return 1
+    store = Store(settings.db_path)
+    try:
+        tags = {a: d.get("tags") or [] for a, (d, _) in store.external("tags").items()}
+        if not any(tags.values()):
+            console.print("[red]Faltan las etiquetas de Steam: corré deal-radar sync.[/]")
+            return 1
+        rows = store.member_playtime()
+        members = store.members()
+        acquired = {}
+        for steamid in members:
+            names = {normalize_title(n): a for a, (n, _) in store.member_libraries().get(steamid, {}).items() if n}
+            days: dict[int, date] = {}
+            for t in store.purchases(steamid):
+                if t.kind != "purchase" or not t.day:
+                    continue
+                for item in t.items:
+                    appid = names.get(normalize_title(item))
+                    if appid is not None and (appid not in days or t.day < days[appid]):
+                        days[appid] = t.day
+            acquired[steamid] = days
+        result = run_backtest(
+            members=members, rows=rows, tags=tags, details=store.details(),
+            catalog=store.catalog_for(list({r[1] for r in rows})), acquired=acquired,
+        )
+    finally:
+        store.close()
+    pct = lambda v: "—" if v is None else f"{v:.2f}".replace(".", ",")
+    table = Table(title="Los perfiles contra lo que ya se jugó (AUC: 0,50 = azar, 1 = perfecto)")
+    for head in ("Integrante", "Jugó (5 h o +)", "Sin tocar (< 1 h)", "Perfil", "Popularidad", "Reseñas", "Perfil + popularidad", "Jugó, cuarto con más afinidad", "Jugó, cuarto con menos"):
+        table.add_column(head, justify="left" if head == "Integrante" else "right")
+    entries = [*result["members"].items(), *([("Todos", result["all"])] if result["all"] else [])]
+    quartile = lambda v: "—" if v is None else f"{v:.0%}"
+    for who, e in entries:
+        table.add_row(
+            who, str(e["played"]), str(e["unplayed"]), pct(e["auc_profile"]), pct(e["auc_popularity"]), pct(e["auc_quality"]), pct(e["auc_blend"]),
+            quartile(e.get("top_quartile_played")), quartile(e.get("bottom_quartile_played")),
+        )
+    console.print(table)
+    dated = [(who, e["by_date"]) for who, e in result["members"].items() if e.get("by_date")]
+    if dated:
+        later = Table(title="Por fecha: perfil armado con lo comprado antes del corte, evaluado sobre lo comprado después")
+        for head in ("Integrante", "Corte", "Juegos", "Perfil", "Popularidad", "Perfil + popularidad"):
+            later.add_column(head, justify="left" if head == "Integrante" else "right")
+        for who, d in dated:
+            later.add_row(who, date.fromisoformat(d["cut"]).strftime("%d/%m/%Y"), str(d["played"] + d["unplayed"]), pct(d["auc_profile"]), pct(d["auc_popularity"]), pct(d["auc_blend"]))
+        console.print(later)
+    console.print("[dim]Cada juego se evalúa con un perfil armado sin él. «Perfil» es el modelo de las recomendaciones; «Popularidad» y «Reseñas» no conocen a la persona; «Perfil + popularidad» suma las dos señales. Los cuartos son el % de juegos que se jugaron entre el cuarto de la biblioteca con más y con menos afinidad.[/]")
+    return 0
+
+
 def cmd_calendar(settings: Settings, args: argparse.Namespace) -> int:
     if args.verify:
         return _verify_calendar(settings)
@@ -1451,6 +1508,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_inv.add_argument("--out", default="reports/inversion.html", help="archivo de salida (default reports/inversion.html)")
     p_inv.add_argument("--no-open", action="store_true", help="no abrir en el navegador")
     p_inv.set_defaults(func=cmd_invested)
+
+    p_val = sub.add_parser("validate", help="mide si los perfiles de las recomendaciones aciertan con lo que cada integrante ya jugó")
+    p_val.set_defaults(func=cmd_validate)
 
     p_cal = sub.add_parser("calendar", help="próximas ofertas estacionales")
     p_cal.add_argument("--verify", action="store_true", help="compara el calendario con las rebajas reales que se ven en SteamCozy")

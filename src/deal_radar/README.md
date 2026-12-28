@@ -17,6 +17,7 @@ El código del proyecto. Volver al [README principal](../../README.md). La web t
 | `deck.py` | Calificación de Valve para Steam Deck de cada juego. |
 | `engagement.py` | Avance de cada integrante en los juegos de historia (horas contra lo estimado) y logros de Steam. |
 | `recommend.py` | Qué juegos de la lista de deseos le van a cada integrante, según lo que juega y termina (etiquetas de usuario de Steam). |
+| `backtest.py` | `deal-radar validate`: mide si esos perfiles aciertan con lo que cada integrante ya jugó. |
 | `web/`, `webapp.py` | La web y su servidor. |
 | `report.py`, `pdf.py` | Salidas de texto/CSV y el PDF para compartir. |
 
@@ -52,6 +53,12 @@ CheapShark limita las consultas, así que se piden de a una por segundo y hasta 
 - **Afinidad** = coseno entre ese perfil y las etiquetas del juego, reescalada a 0–100 % contra el mejor candidato de esa persona. Quedan afuera lo que ya tiene y los DLC. La web muestra los 25 mejores por integrante, por qué (los dos juegos de su biblioteca que más se le parecen y las etiquetas en común) y quién más lo quiere; en la ficha de cada juego, a quiénes les va a gustar (60 % o más).
 - No mira el precio: es un orden de gustos. El veredicto de cada juego sigue yendo aparte.
 - **Juegos de afuera de las listas**: del catálogo público (Hugging Face) se toman los de pago con 85 % o más de reseñas positivas y 500 o más reseñas que no están en la lista de deseos ni en ninguna biblioteca, y de ellos los 2.500 mejores por cota inferior de Wilson (95 % de 20 reseñas vale menos que 95 % de 20.000). Se les piden las etiquetas al `sync` (unas 50 consultas la primera vez) y se puntúan con el mismo perfil; lo muy popular pierde hasta 15 % de afinidad para que no se llene de éxitos que ya conocen. Cada fila trae reseñas, precio de lista del catálogo (puede estar desactualizado) y el mayor descuento conocido (GG.deals, CheapShark, Mendeley o SteamCozy, comparado por proporción contra el precio de lista). Los 20 mejores por integrante.
+
+### Validación (`deal-radar validate`)
+
+`backtest.py` prueba el modelo contra lo ya jugado: a cada juego de la biblioteca se le calcula la afinidad con un perfil armado **sin él**, y se mide con el AUC (probabilidad de que un juego jugado, 5 h o más, puntúe más que uno comprado y sin tocar, menos de 1 h; 0,50 es azar) contra dos criterios que no conocen a la persona: la popularidad (cantidad de reseñas) y la calidad (cota de Wilson). También hay una variante «por fecha» con lo comprado antes y después de un corte, solo para quien tiene historial de compras emparejable con su biblioteca (unos 40 a 90 juegos).
+
+Con los datos del grupo (309 juegos): el perfil acierta (AUC 0,62; el cuarto de la biblioteca con más afinidad se jugó 79 %, el de menos 53 %) pero **la popularidad sola acierta más (0,68)** y sumarlas apenas mejora (0,68). Variantes del peso por horas o sin el estudio quedaron entre 0,62 y 0,64: no hay un ajuste que valga la pena. Por fecha, con muy pocos juegos, el perfil queda cerca del azar (0,44 a 0,60). Lectura: el perfil sirve para ordenar entre opciones parecidas, no para decidir qué comprar; lo popular entre el grupo se juega más. Se vuelve a medir con cada actualización grande del modelo.
 
 ## Avance e interés
 
