@@ -14,6 +14,7 @@ El código del proyecto. Volver al [README principal](../../README.md). La web t
 | `family.py`, `playtime.py`, `achievements.py`, `dlc.py` | Grupo familiar, horas y costo por hora, logros internos y DLC. |
 | `purchases.py`, `purchases_import.py`, `purchases_fx.py`, `invested.py` | Historial de compras, regalos, pesos y lo invertido. |
 | `datasets.py` | Importadores de datasets públicos (Hugging Face, Mendeley, SteamCozy). |
+| `deck.py` | Calificación de Valve para Steam Deck de cada juego. |
 | `web/`, `webapp.py` | La web y su servidor. |
 | `report.py`, `pdf.py` | Salidas de texto/CSV y el PDF para compartir. |
 
@@ -29,9 +30,10 @@ La ficha de un juego trae la lista de sus DLC (`type`, `dlc` y, en un DLC, `full
 
 ## Reseñas y otras tiendas
 
-`sync` suma dos fuentes sin clave (si fallan, el sync sigue sin ellas):
+`sync` suma estas fuentes sin clave (si fallan, el sync sigue sin ellas):
 
 - **Reseñas de Steam** (`IStoreBrowseService`): etiqueta, total y % positivo. Se renuevan cada 7 días.
+- **Steam Deck** (`ajaxgetdeckappcompatibilityreport`, de la tienda, sin documentar): la calificación de Valve de cada juego de la lista de deseos (verificado, jugable, no compatible o sin calificar). Responde de a un juego, así que se piden hasta 300 por sync con una pausa de 0,4 s (la primera vez, la lista completa en dos syncs) y se renuevan cada 30 días. En la web es un chip «Deck: verificado / jugable / no compatible» en la tarjeta; sin calificar no muestra nada.
 - **GG.deals** (opcional, con `GGDEALS_API_KEY` en `.env`): **mínimo histórico en tiendas oficiales** (sin key shops), 100 juegos por consulta, se renueva cada 7 días. Gratis para uso personal, con crédito a GG.deals en la web. No soporta Argentina: se consulta la región `us` (US$). Si hay clave, su mínimo manda sobre el de CheapShark en el veredicto COMPRAR (usa además el precio de lista de EE. UU. de la tienda de Steam para trasladarlo por proporción).
 - **CheapShark**: **mínimo histórico** y precio en otras tiendas (GOG, Humble, etc.), siempre en US$. Se renuevan en cada `sync` (como mucho una vez cada 20 h).
 
@@ -73,7 +75,7 @@ Tablas:
 | `app_info` | nombre, franquicia y desarrollador de cada juego |
 | `game_details` | ficha de Steam de cada juego (JSON): portada, géneros, categorías, DLC |
 | `purchase_history` | transacciones de cada integrante, importadas de `data/purchases/` |
-| `external_data` | reseñas, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
+| `external_data` | reseñas, Steam Deck, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
 | `dataset_catalog`, `dataset_prices` | datasets públicos: ficha de cada juego y precios diarios (US$), por fuente |
 
 ## Fuentes y límites

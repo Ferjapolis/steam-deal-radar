@@ -33,6 +33,7 @@ from . import http as http_mod
 from .http import make_client
 from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
+from .deck import fetch_deck
 from .steam import (
     INFO_BATCH,
     PRICE_BATCH,
@@ -324,6 +325,9 @@ def _sync_dlc(store: Store, http: httpx.Client, country: str, now: datetime, for
 
 
 REVIEWS_MAX_AGE = timedelta(days=7)
+DECK_MAX_AGE = timedelta(days=30)  # la calificación de Steam Deck casi no cambia
+DECK_PER_SYNC = 300  # consultas por sync (es de a un juego); el resto queda para el próximo
+DECK_PAUSE = 0.4
 GGDEALS_MAX_AGE = timedelta(days=7)
 DEALS_MAX_AGE = timedelta(hours=20)
 # CheapShark bloquea por exceso de consultas: se pide de a una por segundo, con un presupuesto
@@ -344,6 +348,28 @@ def _cheapshark_budget(store: Store, now: datetime) -> dict:
     return state
 
 
+def _sync_deck(store: Store, http: httpx.Client, now: datetime) -> None:
+    """Compatibilidad con Steam Deck de los juegos de la lista de deseos: una consulta por juego, cada 30 días."""
+    appids = [g.appid for g in store.wishlist_games()]
+    known = store.external("deck")
+    pending = [a for a in appids if a not in known or now - known[a][1] >= DECK_MAX_AGE]
+    if not pending:
+        return
+    pending.sort(key=lambda a: known[a][1] if a in known else datetime.min)  # primero los que nunca se pidieron
+    batch, saved = pending[:DECK_PER_SYNC], 0
+    try:
+        with console.status("Consultando Steam Deck...") as status:
+            for appid in batch:
+                status.update(f"Steam Deck {saved}/{len(batch)}")
+                store.save_external(appid, "deck", fetch_deck(http, appid), now)
+                saved += 1
+                http_mod._sleep(DECK_PAUSE)
+    except httpx.HTTPError:
+        console.print("[yellow]Steam cortó las consultas de Steam Deck; se piden en el próximo sync.[/]")
+    left = len(pending) - saved
+    console.print(f"Steam Deck: [bold]{saved}[/] juegos consultados" + (f" ({left} pendientes para el próximo sync)." if left else "."))
+
+
 def _sync_external(
     store: Store, http: httpx.Client, country: str, now: datetime, ggdeals_key: str | None = None
 ) -> None:
@@ -362,6 +388,8 @@ def _sync_external(
             for appid in pending:  # {} = sin reseñas todavía; se reintenta en 7 días
                 store.save_external(appid, "reviews", found.get(appid, {}), now)
             console.print(f"Reseñas actualizadas: [bold]{len(found)}[/] con reseñas de {len(pending)} juegos.")
+
+    _sync_deck(store, http, now)
 
     if ggdeals_key:
         _sync_ggdeals(store, http, ggdeals_key, appids, now)
@@ -730,6 +758,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
     try:
         details = store.details()
         reviews = {a: d for a, (d, _) in store.external("reviews").items()}
+        deck = {a: d for a, (d, _) in store.external("deck").items()}
         shops = {a: d for a, (d, _) in store.external("cheapshark").items()}
         for appid, (gg, _) in store.external("ggdeals").items():
             if gg.get("retail_low"):  # se suma a lo de CheapShark; la web muestra los dos mínimos
@@ -761,6 +790,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         Path("reports") / "web",
         details=details,
         reviews=reviews,
+        deck=deck,
         shops=shops,
         family=family,
         history=history,

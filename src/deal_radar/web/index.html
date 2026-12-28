@@ -738,11 +738,20 @@
     return cover;
   }
 
+  /** Calificación de Valve para Steam Deck: 1 no compatible, 2 jugable, 3 verificado (sin calificar no se muestra). */
+  const DECK_LABELS = { 1: "Deck: no compatible", 2: "Deck: jugable", 3: "Deck: verificado" };
+  function deckChip(category) {
+    const chip = el("span", DECK_LABELS[category], category === 3 ? "chip owned" : category === 1 ? "chip warn" : "chip");
+    chip.title = "Calificación oficial de Valve para Steam Deck";
+    return chip;
+  }
+
   // Resumen de una línea para la tarjeta; todo lo demás va en el detalle
   function cardChips(game) {
     const box = el("div", "", "cmeta"), r = game.reviews, f = game.family;
     if (r) box.append(el("span", `${r.label ?? "Reseñas"} ${r.percent}%`, r.percent < 70 && r.total >= 50 ? "chip warn" : "chip"));
     if (game.at_low) box.append(el("span", "En su mínimo", "chip owned"));
+    if (game.deck) box.append(deckChip(game.deck));
     if (f?.wanted_by.length) box.append(el("span", `Lo quieren: ${f.wanted_by.join(", ")}`, "chip want"));
     if (f?.owned_by.length) {
       const owners = f.owned_by.map((who) => `${who} (${fmtH(f.owned_hours?.[who] ?? 0)})`).join(", ");

@@ -33,8 +33,10 @@ def itad_history_payload(points):
 
 
 def external_response(request: httpx.Request) -> httpx.Response | None:
-    """Reseñas de Steam y CheapShark simuladas (juego 100 conocido, el resto no)."""
+    """Reseñas de Steam, Steam Deck y CheapShark simuladas (juego 100 conocido, el resto no)."""
     url = request.url
+    if url.path.endswith("ajaxgetdeckappcompatibilityreport"):  # Steam Deck: el juego 100 es verificado, el resto sin calificar
+        return httpx.Response(200, json={"success": 1, "results": {"resolved_category": 3 if url.params["nAppID"] == "100" else 0}})
     if url.path.endswith("GetItems/v1/") and "include_reviews" in url.params["input_json"]:
         ids = [i["appid"] for i in json.loads(url.params["input_json"])["ids"]]
         return httpx.Response(200, json={"response": {"store_items": [
@@ -453,6 +455,7 @@ def test_cheapshark_429_blocks_without_retrying_and_waits(tmp_path, monkeypatch)
     client = httpx.Client(transport=httpx.MockTransport(handler))
     monkeypatch.setattr(cli.http_mod, "_sleep", lambda s: None)
     monkeypatch.setattr(cli, "fetch_reviews", lambda *a: {})
+    monkeypatch.setattr(cli, "fetch_deck", lambda *a: {"category": 0})
     cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 10))
     assert len(calls) == 1  # un solo intento, sin reintentos
     cli._sync_external(store, client, "AR", datetime(2026, 1, 1, 11))  # dentro de la espera: ni se consulta

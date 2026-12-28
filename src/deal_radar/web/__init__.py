@@ -27,6 +27,7 @@ def build_site(
     source: str,
     details: dict[int, dict],
     reviews: dict[int, dict] | None = None,
+    deck: dict[int, dict] | None = None,
     shops: dict[int, dict] | None = None,
     notice: str | None = None,
     family: FamilyInsights | None = None,
@@ -71,6 +72,7 @@ def build_site(
                 "dlc": dlc.get(r.appid),
                 "dlc_of": _dlc_of(full.get(r.appid), full),
                 "reviews": (reviews or {}).get(r.appid) or None,
+                "deck": ((deck or {}).get(r.appid) or {}).get("category") or None,  # 1 no compatible, 2 jugable, 3 verificado
                 "shops": _shops_json((shops or {}).get(r.appid), r.current_price),
                 "catalog": _catalog_json((catalog or {}).get(r.appid), r.current_price, today),
                 "at_low": _at_low(r),
