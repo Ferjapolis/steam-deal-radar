@@ -163,3 +163,30 @@ def test_known_lows_use_steamcozy_label(tmp_path):
     store.con.execute("INSERT INTO dataset_prices VALUES (1, 'steamcozy-prices', DATE '2026-12-20', 20, 5, 75)")
     assert cli._known_lows(store)[1][2] == "SteamCozy (desde 07/2026)"
     store.close()
+
+
+def test_refresh_steamcozy_skips_without_clone_and_imports_once(tmp_path, monkeypatch):
+    folder = tmp_path / "datasets"
+    store = Store(tmp_path / "x.duckdb")
+    assert datasets.refresh_steamcozy(store, folder) is None  # sin clon no hace nada (ni baja 1,7 GB)
+    root = folder / "steamcozy-prices"
+    (root / "data" / "2026-07").mkdir(parents=True)
+    (root / ".git").mkdir()
+    (root / "watchlist.json").write_text("[]", encoding="utf-8")
+    (root / "data" / "2026-07" / "2026-07-11_0631.csv").write_text("appid,currency,initial,final,discount_pct,is_free\n620,USD,999,499,50,0\n", encoding="utf-8")
+    head = {"value": "aaa"}
+    monkeypatch.setattr(datasets, "_git_head", lambda repo: head["value"])
+    monkeypatch.setattr(datasets, "fetch_steamcozy", lambda folder: root)
+    assert "1 juegos" in datasets.refresh_steamcozy(store, folder)  # nunca se había importado
+    assert datasets.refresh_steamcozy(store, folder) == "SteamCozy: sin corridas nuevas."
+    head_changes = iter(["aaa", "bbb"])
+    monkeypatch.setattr(datasets, "_git_head", lambda repo: next(head_changes))
+    assert "actualizado" in datasets.refresh_steamcozy(store, folder)  # el pull trajo cambios
+
+    def boom(folder):
+        raise RuntimeError("sin red")
+
+    monkeypatch.setattr(datasets, "_git_head", lambda repo: "ccc")
+    monkeypatch.setattr(datasets, "fetch_steamcozy", boom)
+    assert "no pude actualizarlo (sin red)" in datasets.refresh_steamcozy(store, folder)  # no rompe el sync
+    store.close()

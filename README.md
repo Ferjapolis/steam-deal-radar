@@ -123,7 +123,7 @@ $s = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable
 Register-ScheduledTask -TaskName deal-radar-sync -Action $a -Trigger $t -Settings $s
 ```
 
-Cada corrida suma una foto del precio: con el tiempo es tu propio historial de Steam Argentina. Para quitarla: `Unregister-ScheduledTask deal-radar-sync`.
+Cada corrida suma una foto del precio: con el tiempo es tu propio historial de Steam Argentina. Si ya bajaste SteamCozy con `datasets fetch` (ver «Datasets públicos»), el `sync` también le hace `git pull` y, si trajo corridas nuevas, lo reimporta (~1 minuto); si el clon no está, lo salta (no baja 1,7 GB por su cuenta) y si falla, avisa y sigue. Para quitarla: `Unregister-ScheduledTask deal-radar-sync`.
 
 ## Historial de compras
 
@@ -357,7 +357,7 @@ uv run deal-radar datasets fetch     # git clone --depth 1 la primera vez (~1,7 
 uv run deal-radar datasets import    # lee todos los CSV con DuckDB (~1 minuto)
 ```
 
-Solo se toma la región `us` (US$): un precio por juego y día, el más bajo de las corridas de ese día, sin juegos gratis. Entra como una fuente más de mínimos históricos con la misma regla que Mendeley (se compara la proporción mínimo / lista y se traslada a tu tienda), y en el veredicto aparece como «en Steam EE. UU. (desde 07/2026)». Con tu lista cubre 530 de 621 juegos y en 29 baja el mínimo que daban GG.deals o CheapShark (sin cambiar ningún veredicto). Como es un mínimo «desde que se mide», cuanto más pase el tiempo más se parece al real: para mantenerlo al día, `datasets fetch` y `datasets import` otra vez. El repo aclara que el código es MIT y que los números son datos de una API pública.
+Solo se toma la región `us` (US$): un precio por juego y día, el más bajo de las corridas de ese día, sin juegos gratis. Entra como una fuente más de mínimos históricos con la misma regla que Mendeley (se compara la proporción mínimo / lista y se traslada a tu tienda), y en el veredicto aparece como «en Steam EE. UU. (desde 07/2026)». Con tu lista cubre 530 de 621 juegos y en 29 baja el mínimo que daban GG.deals o CheapShark (sin cambiar ningún veredicto). Como es un mínimo «desde que se mide», cuanto más pase el tiempo más se parece al real. Una vez clonado, el `sync` (y por lo tanto el sync diario) lo mantiene al día solo: `git pull` y reimportación si hay corridas nuevas. El repo aclara que el código es MIT y que los números son datos de una API pública.
 
 **4. Otra fuente (por ejemplo Kaggle, que pide iniciar sesión).** Hay que agregar su importador en [datasets.py](src/deal_radar/datasets.py): un `Source` en `SOURCES`, una función `import_<fuente>(store, path)` que borre sus filas, inserte en `dataset_catalog` y/o `dataset_prices` (US$) y devuelva cuántos juegos cargó, su alta en `IMPORTERS` y un test con un archivo mínimo. Si son precios, además hay que enchufarla donde se arman los mínimos históricos (hoy el código nombra a `mendeley` y `steamcozy-prices`). Los pasos están comentados junto a `IMPORTERS`.
 

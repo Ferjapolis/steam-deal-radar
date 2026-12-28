@@ -123,6 +123,33 @@ def fetch_steamcozy(folder: Path) -> Path:
     return target
 
 
+def _git_head(repo: Path) -> str | None:
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], check=True, capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
+def refresh_steamcozy(store: Store, folder: Path) -> str | None:
+    """Parte del sync diario: actualiza el clon de SteamCozy con `git pull` y, si trajo corridas nuevas (o nunca se
+    importó), vuelve a importarlo. No clona por su cuenta (son ~1,7 GB: la primera vez se baja con `datasets fetch`)
+    y nunca hace fallar el sync: devuelve un texto de lo que pasó, o None si la fuente no está."""
+    repo = folder / "steamcozy-prices"
+    if not (repo / ".git").exists():
+        return None
+    before = _git_head(repo)
+    try:
+        fetch_steamcozy(folder)
+    except (RuntimeError, subprocess.SubprocessError) as exc:
+        return f"SteamCozy: no pude actualizarlo ({exc}); sigo con lo que ya estaba importado."
+    imported = store.con.execute("SELECT count(*) FROM dataset_prices WHERE source = 'steamcozy-prices'").fetchone()[0]
+    if imported and _git_head(repo) == before:
+        return "SteamCozy: sin corridas nuevas."
+    games = import_steamcozy(store, repo / "watchlist.json")
+    return f"SteamCozy: actualizado, {games:,} juegos con precios."
+
+
 # --- Hugging Face (FronkonGames/steam-games-dataset) ---------------------------------------------------------
 # Archivo esperado: data/datasets/huggingface-fronkon/games.parquet (~190 MB; `datasets fetch` lo baja solo).
 # Columnas que se leen: appID, name, release_date ("Mar 5, 2021" o "Mar 2021"), price (US$), estimated_owners
@@ -272,18 +299,21 @@ def import_steamcozy(store: Store, path: Path) -> int:
     if not any(data.glob("*/*.csv")):
         return 0
     pattern = str(data).replace("\\", "/") + "/*/*.csv"
+    reader = "read_csv(?, header=true, union_by_name=true, filename=true, all_varchar=true, ignore_errors=true)"
+    columns = {row[0] for row in store.con.execute(f"DESCRIBE SELECT * FROM {reader}", [pattern]).fetchall()}
+    region = "cc" if "cc" in columns else "NULL"  # si todos los archivos son de antes de las regiones, no existe la columna
     store.con.execute("DELETE FROM dataset_prices WHERE source = ?", [source])
     store.con.execute(
-        """
+        f"""
         INSERT INTO dataset_prices
         SELECT appid, ?, day, initial / 100.0, final / 100.0, discount_pct FROM (
             SELECT TRY_CAST(appid AS INTEGER) AS appid,
-                   TRY_CAST(regexp_extract(filename, '(\\d{4}-\\d{2}-\\d{2})_\\d{4}\\.csv$', 1) AS DATE) AS day,
+                   TRY_CAST(regexp_extract(filename, '(\\d{{4}}-\\d{{2}}-\\d{{2}})_\\d{{4}}\\.csv$', 1) AS DATE) AS day,
                    arg_min(TRY_CAST(initial AS DOUBLE), TRY_CAST(final AS DOUBLE)) AS initial,
                    min(TRY_CAST(final AS DOUBLE)) AS final,
                    arg_min(TRY_CAST(discount_pct AS INTEGER), TRY_CAST(final AS DOUBLE)) AS discount_pct
-            FROM read_csv(?, header=true, union_by_name=true, filename=true, all_varchar=true, ignore_errors=true)
-            WHERE (cc IS NULL OR cc = 'us') AND COALESCE(is_free, '0') <> '1' AND TRY_CAST(initial AS DOUBLE) > 0
+            FROM {reader}
+            WHERE ({region} IS NULL OR {region} = 'us') AND COALESCE(is_free, '0') <> '1' AND TRY_CAST(initial AS DOUBLE) > 0
             GROUP BY 1, 2
         ) WHERE appid IS NOT NULL AND day IS NOT NULL AND final > 0
         """,

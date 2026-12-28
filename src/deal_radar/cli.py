@@ -71,6 +71,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
                 _sync_details(store, http, settings.country, now, force=args.full)
                 _sync_dlc(store, http, settings.country, now, force=args.full)
                 _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
+                _sync_steamcozy(store, settings)
                 return 0
 
             itad = ItadClient(settings.itad_api_key, http)
@@ -113,6 +114,7 @@ def cmd_sync(settings: Settings, args: argparse.Namespace) -> int:
             _sync_details(store, http, settings.country, now, force=args.full)
             _sync_dlc(store, http, settings.country, now, force=args.full)
             _sync_external(store, http, settings.country, now, settings.ggdeals_api_key)
+        _sync_steamcozy(store, settings)
         return 0
     finally:
         store.close()
@@ -464,6 +466,19 @@ def _sync_ggdeals(store: Store, http: httpx.Client, key: str, appids: list[int],
             f"GG.deals: mínimo histórico de [bold]{with_low}[/] de {done} juegos"
             + (f" ({left} pendientes para el próximo sync)." if left else ".")
         )
+
+
+def _sync_steamcozy(store: Store, settings: Settings) -> None:
+    """Mantiene al día los mínimos de SteamCozy: `git pull` y, si hay corridas nuevas, reimporta (~1 minuto)."""
+    from . import datasets as ds
+
+    try:
+        with console.status("Actualizando SteamCozy..."):
+            message = ds.refresh_steamcozy(store, ds.datasets_dir(settings.db_path))
+    except Exception as exc:  # una fuente opcional no puede tirar abajo el sync
+        message = f"SteamCozy: falló ({exc})."
+    if message:
+        console.print(f"[dim]{message}[/]" if "no pude" not in message and "falló" not in message else f"[yellow]{message}[/]")
 
 
 def _build_reports(settings: Settings, args: argparse.Namespace, today: date) -> list[GameReport]:
