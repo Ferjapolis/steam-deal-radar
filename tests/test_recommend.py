@@ -120,3 +120,27 @@ def test_discoveries_follow_each_profile_and_penalise_the_very_popular():
     assert out["Ana"][0]["max_cut"] == 75 and out["Ana"][1]["max_cut"] is None
     assert [g["appid"] for g in out["Beto"]] == [42]
     assert out["Ana"][0]["because"]["games"] == ["Hollow A"]
+
+
+def test_backlog_orders_untouched_and_paused_games_by_taste():
+    from deal_radar.recommend import build_backlog
+
+    rows = [
+        ("s1", 10, "Hollow A", 900, 0, None), ("s1", 11, "Hollow B", 600, 0, None),  # lo que Ana juega: metroidvania
+        ("s1", 30, "Sin tocar M", 0, 0, None),  # metroidvania sin tocar
+        ("s1", 31, "Sin tocar S", 10, 0, None),  # shooter sin tocar (10 min)
+        ("s1", 32, "A medias", 120, 0, None),  # metroidvania de historia con poco avance
+    ]
+    tags = {10: [[METROIDVANIA, 900]], 11: [[METROIDVANIA, 800]], 30: [[METROIDVANIA, 700]], 31: [[SHOOTER, 700]], 32: [[METROIDVANIA, 700]]}
+    catalog = {a: {"positive": 900, "negative": 100, "avg_playtime": 600, "price": 10.0} for a in tags}
+    engagement = {"members": {"Ana": {"games": [{"appid": 32, "status": "en pausa", "progress": 0.2, "hours": 2.0, "estimate": 10.0}]}}}
+    out = build_backlog(
+        members={"s1": "Ana"}, rows=rows, tags=tags, tag_names={METROIDVANIA: "Metroidvania", SHOOTER: "Shooter"},
+        details={a: STORY for a in tags}, catalog=catalog, titles={}, engagement=engagement,
+    )["Ana"]
+    assert out["untouched"] == 2 and out["untouched_value"] == 20.0 and out["resume"] == 1
+    kinds = {i["appid"]: i["kind"] for i in out["items"]}
+    assert kinds == {30: "new", 31: "new", 32: "resume"}  # lo que ya está en curso (10 y 11) no es pendiente
+    assert [i["appid"] for i in out["items"]][-1] == 31  # el shooter queda último: no se parece a lo que juega
+    resumed = next(i for i in out["items"] if i["appid"] == 32)
+    assert resumed["progress"] == 0.2 and resumed["because"]["tags"] == ["Metroidvania"]

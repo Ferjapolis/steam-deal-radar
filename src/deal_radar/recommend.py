@@ -207,3 +207,122 @@ def build_recommendations(
         "fit": {a: sorted(v, key=lambda x: -x["fit"])[:3] for a, v in fit.items()},
     }
 
+
+# --- pila de pendientes ------------------------------------------------------
+
+BACKLOG_UNTOUCHED = 60  # minutos: menos de 1 h = comprado y sin tocar
+BACKLOG_RESUME_BELOW = 0.5  # un juego de historia con menos de la mitad de lo estimado, en pausa o sin terminar, se puede retomar
+TOP_BACKLOG = 15
+
+
+def _zscores(values: list[float]) -> list[float]:
+    if not values:
+        return []
+    mean = sum(values) / len(values)
+    sd = math.sqrt(sum((v - mean) ** 2 for v in values) / len(values)) or 1.0
+    return [(v - mean) / sd for v in values]
+
+
+def build_backlog(
+    *,
+    members: dict[str, str],
+    rows: list[tuple],  # steamid, appid, nombre, min, min 2 sem, último (member_playtime)
+    tags: dict[int, list[list[int]]],
+    tag_names: dict[int, str],
+    details: dict[int, dict],
+    catalog: dict[int, dict],
+    titles: dict[int, str],
+    engagement: dict | None = None,
+    top: int = TOP_BACKLOG,
+) -> dict:
+    """Lo que cada integrante ya tiene y todavía no jugó (o dejó a medias), ordenado por lo que más le va a gustar.
+
+    Orden: perfil + popularidad (cada uno en desvíos sobre el promedio de esa biblioteca), la mezcla que mejor
+    separó lo jugado de lo no jugado en `deal-radar validate`. Los puntos de afinidad son contra el mejor de la pila."""
+    titles = {**{r[1]: r[2] for r in rows if r[2]}, **titles}
+    appids = {r[1] for r in rows}
+    idf = make_idf(appids, tags, lambda a: (details.get(a) or {}).get("developers") or [])
+
+    def vec(appid: int) -> dict[str, float]:
+        return _vector(tags.get(appid), (details.get(appid) or {}).get("developers"), idf)
+
+    def reviews_of(appid: int) -> int:
+        c = catalog.get(appid) or {}
+        return (c.get("positive") or 0) + (c.get("negative") or 0)
+
+    resumable: dict[str, dict[int, dict]] = {}
+    for who, m in ((engagement or {}).get("members") or {}).items():
+        resumable[who] = {
+            g["appid"]: g for g in m.get("games", [])
+            if g["status"] in ("en pausa", "sin terminar") and g["progress"] < BACKLOG_RESUME_BELOW
+        }
+
+    out: dict[str, dict] = {}
+    for steamid, who in members.items():
+        games = [(a, m) for sid, a, _n, m, *_ in rows if sid == steamid]
+        scored_games = [(a, m) for a, m in games if tags.get(a)]
+        if not scored_games:
+            continue
+        vectors = {a: vec(a) for a, _ in scored_games}
+        weights = {a: _game_weight(m, estimate_hours(catalog.get(a)), game_kind(details.get(a))) for a, m in scored_games}
+        profile: dict[str, float] = {}
+        for a, _ in scored_games:
+            for k, x in vectors[a].items():
+                profile[k] = profile.get(k, 0.0) + weights[a] * x
+        contrib = [(weights[a], a, vectors[a]) for a, _ in scored_games if weights[a] >= MIN_WEIGHT]
+        if not contrib:
+            continue
+
+        untouched = [a for a, m in games if m < BACKLOG_UNTOUCHED]
+        pile: list[dict] = []
+        for a, m in scored_games:
+            if m < BACKLOG_UNTOUCHED:
+                state = {"kind": "new"}
+            elif a in resumable.get(who, {}):
+                g = resumable[who][a]
+                state = {"kind": "resume", "hours": g["hours"], "progress": g["progress"], "estimate": g["estimate"]}
+            else:
+                continue
+            rest = dict(profile)  # el perfil sin este juego
+            for k, x in vectors[a].items():
+                rest[k] = rest.get(k, 0.0) - weights[a] * x
+            rest = {k: v for k, v in rest.items() if v > 1e-9}
+            cosine = _cosine(rest, vectors[a])
+            pile.append({"appid": a, "cosine": cosine, "reviews": reviews_of(a), "vec": vectors[a], "rest": rest, **state})
+        if not pile:
+            continue
+
+        # popularidad y afinidad en desvíos sobre toda la biblioteca de la persona (no solo la pila)
+        library_cos, library_pop = [], []
+        for a, m in scored_games:
+            rest = {k: profile.get(k, 0.0) - weights[a] * vectors[a].get(k, 0.0) for k in profile}
+            library_cos.append(_cosine({k: v for k, v in rest.items() if v > 1e-9}, vectors[a]))
+            library_pop.append(math.log1p(reviews_of(a)))
+        mean_c, mean_p = sum(library_cos) / len(library_cos), sum(library_pop) / len(library_pop)
+        sd_c = math.sqrt(sum((v - mean_c) ** 2 for v in library_cos) / len(library_cos)) or 1.0
+        sd_p = math.sqrt(sum((v - mean_p) ** 2 for v in library_pop) / len(library_pop)) or 1.0
+        for item in pile:
+            item["blend"] = (item["cosine"] - mean_c) / sd_c + (math.log1p(item["reviews"]) - mean_p) / sd_p
+        pile.sort(key=lambda i: -i["blend"])
+        best = max(i["cosine"] for i in pile) or 1.0
+
+        items = []
+        for i in pile[:top]:
+            c = catalog.get(i["appid"]) or {}
+            shared = sorted(((i["rest"].get(k, 0.0) * x, k) for k, x in i["vec"].items() if k.startswith("t") and k in i["rest"]), reverse=True)[:BECAUSE_TAGS]
+            by_game = sorted(((w * _cosine(cv, i["vec"]), a) for w, a, cv in contrib if a != i["appid"]), reverse=True)[:BECAUSE_GAMES]
+            item = {
+                "appid": i["appid"], "title": titles.get(i["appid"]) or f"app {i['appid']}", "kind": i["kind"],
+                "fit": round(100 * i["cosine"] / best), "reviews": i["reviews"] or None, "price": c.get("price") or None,
+                "because": {"games": [titles.get(a) or f"app {a}" for s, a in by_game if s > 0], "tags": [tag_names.get(int(k[1:]), k) for _, k in shared]},
+            }
+            if i["kind"] == "resume":
+                item.update(hours=i["hours"], progress=i["progress"], estimate=i["estimate"])
+            items.append(item)
+        out[who] = {
+            "untouched": len(untouched),
+            "untouched_value": round(sum((catalog.get(a) or {}).get("price") or 0 for a in untouched), 2),
+            "resume": sum(1 for i in pile if i["kind"] == "resume"),
+            "items": items,
+        }
+    return out

@@ -1706,10 +1706,34 @@
       el("p", "El precio de lista es el del catálogo público (puede estar desactualizado) y «llegó a bajar» es el mayor descuento que se le conoce, cuando hay dato. Mirá el precio de hoy en Steam antes de comprar.", "muted"));
   }
 
+  function buildBacklog() {
+    const b = data.recommendations?.backlog, names = crew.filter((n) => b?.[n]?.items?.length);
+    if (!names.length) return null;
+    const pick = el("select");
+    pick.append(...names.map((n) => new Option(n, n)));
+    const head = el("p", "", "muted"), detail = el("div");
+    const draw = () => {
+      const m = b[pick.value];
+      head.textContent = `${m.untouched} juegos sin tocar (≈ ${usd(m.untouched_value, 0)} a precio de lista) y ${m.resume} de historia a medio terminar.`;
+      detail.replaceChildren(table(["Juego", "Estado", "Afinidad", "Por qué", "Reseñas", "Precio de lista"], m.items.map((g) => {
+        const link = Object.assign(el("a", g.title, "ext"), { href: `https://store.steampowered.com/app/${g.appid}/`, target: "_blank", rel: "noopener" });
+        const why = [g.because.games.length ? `se parece a ${g.because.games.join(" y ")}` : "", g.because.tags.length ? g.because.tags.join(", ") : ""].filter(Boolean).join(" · ");
+        const state = g.kind === "resume" ? `Retomar: ${fmtH(g.hours)} de ≈ ${fmtH(g.estimate)} (${Math.round(g.progress * 100)}%)` : "Sin tocar";
+        return [link, state, `${g.fit}%`, why || "—", g.reviews ? approx(g.reviews) : "—", g.price ? usd(g.price) : "—"];
+      })));
+    };
+    pick.onchange = draw;
+    draw();
+    return playCard("Pila de pendientes: lo que ya tenés y te va a gustar",
+      el("p", "Juegos de la biblioteca que la persona compró y no tocó (menos de 1 hora), o juegos de historia que dejó a menos de la mitad, ordenados por lo que más le van a gustar. El orden mezcla afinidad con lo que juega y popularidad entre quienes los compran: fue la combinación que mejor separó lo jugado de lo no jugado (deal-radar validate).", "muted"),
+      field("Integrante", pick), head, detail,
+      el("p", "Solo cuenta lo que Steam registra: si alguien jugó fuera de Steam, figura como sin tocar. El precio es el de lista del catálogo público, puede estar desactualizado.", "muted"));
+  }
+
   function buildAnProfile(box) {
     if (box.dataset.built) return;
     box.dataset.built = "1";
-    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
+    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildBacklog(), buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
     const nodes = [];
     for (const group of [top, more, wide]) if (group.length) { const pair = el("div", "", "pair"); pair.append(...group); nodes.push(pair); }
     box.replaceChildren(...(nodes.length ? nodes : [el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")]));

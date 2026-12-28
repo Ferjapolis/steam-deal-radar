@@ -36,7 +36,7 @@ from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
 from .deck import fetch_deck
 from .engagement import build_engagement
-from .recommend import MIN_RATIO, MIN_REVIEWS, build_recommendations, discovery_pool
+from .recommend import MIN_RATIO, MIN_REVIEWS, build_backlog, build_recommendations, discovery_pool
 from .steam import (
     INFO_BATCH,
     PRICE_BATCH,
@@ -755,7 +755,7 @@ def _engagement(store: Store, today: date) -> dict:
     )
 
 
-def _recommendations(store: Store, reports, details: dict, dlc_map: dict) -> dict | None:
+def _recommendations(store: Store, reports, details: dict, dlc_map: dict, engagement: dict | None = None) -> dict | None:
     """Qué juegos de la lista de deseos le van a cada integrante, según lo que juega y termina."""
     tags = {a: d.get("tags") or [] for a, (d, _) in store.external("tags").items()}
     names = {int(k): v for k, v in (store.external("tag_names").get(0, ({}, None))[0].get("names") or {}).items()}
@@ -763,20 +763,26 @@ def _recommendations(store: Store, reports, details: dict, dlc_map: dict) -> dic
         return None
     rows = store.member_playtime()
     appids = list({r[1] for r in rows} | {r.appid for r in reports})
-    return build_recommendations(
+    catalog = store.catalog_for(appids)
+    result = build_recommendations(
         members=store.members(),
         rows=rows,
         wishlists=store.member_wishlists(),
         tags=tags,
         tag_names=names,
         details=details,
-        catalog=store.catalog_for(appids),
+        catalog=catalog,
         titles=store.titles(),
         wishlist_games={r.appid: {"verdict": r.verdict} for r in reports},
         dlc=set(dlc_map),
         pool=_discovery_pool(store),
         lows=_known_lows(store),
     )
+    result["backlog"] = build_backlog(
+        members=store.members(), rows=rows, tags=tags, tag_names=names, details=details,
+        catalog=catalog, titles=store.titles(), engagement=engagement,
+    )
+    return result
 
 
 def _achievements(store: Store, reports, library_prices: dict, settings: Settings | None = None) -> dict | None:
@@ -920,7 +926,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         purchases = _purchases_payload(store, settings, getattr(args, "purchases_path", ""), getattr(args, "fx_kind", None))
         names = {a: d.get("name") for a, (d, _) in store.external(DLC_NAMES).items()}
         dlc_map = build_dlc_map(details, names)
-        recommendations = _recommendations(store, reports, details, dlc_map)
+        recommendations = _recommendations(store, reports, details, dlc_map, engagement)
         base_titles = {**store.titles(), **{a: d["name"] for a, d in details.items() if d and d.get("name")}}
         owned_appids = {a for lib in store.member_libraries().values() for a in lib}
         dlc = annotate_games((purchases or {}).get("games") or [], dlc_map, base_titles, owned_appids)
