@@ -102,7 +102,7 @@ def test_import_mendeley_prices_in_dollars_or_cents(tmp_path):
         (folder / "mendeley").mkdir(parents=True)
         _price_zip(folder / "mendeley" / "PriceHistory.zip", cents)
         (folder / "mendeley" / "applicationInformation.csv").write_text(
-            "appid,type,name,releasedate,freetoplay\n100,game,Uno,2018-01-02,0\n200,game,Dos,15-03-2019,0\n", encoding="utf-8")
+            "appid,type,name,releasedate,freetoplay\n100,game,Uno,2018-01-02,0\n200,game,Dos,15-03-2019,0\n400,game,Cuatro,21-Dec-17,0\n", encoding="utf-8")
         store = Store(tmp_path / ("c" if cents else "d") / "x.duckdb")
         assert datasets.import_all(store, folder)["mendeley"] == 3  # los juegos con precios: 100, 200 y 400
         lows = store.dataset_lows("mendeley")
@@ -113,6 +113,7 @@ def test_import_mendeley_prices_in_dollars_or_cents(tmp_path):
         n = store.con.execute("SELECT count(*), max(discount_pct) FROM dataset_prices WHERE appid = 100").fetchone()
         assert n == (3, 75)
         assert store.catalog_rows(200)["mendeley"]["release_date"] == "2019-03-15" and store.dataset_appids("mendeley") == {100, 200, 400}
+        assert store.catalog_rows(400)["mendeley"]["release_date"] == "2017-12-21"  # formato real del dataset: 21-Dec-17
         store.close()
 
 

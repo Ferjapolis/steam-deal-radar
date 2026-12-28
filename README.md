@@ -8,6 +8,7 @@ uv run deal-radar report    # proyección por juego (+ CSV en reports/)
 uv run deal-radar web       # resumen en el navegador (http://127.0.0.1:9730)
 uv run deal-radar web --lan # ídem, visible desde otros dispositivos de la red
 uv run deal-radar calendar  # próximas ofertas estacionales
+uv run deal-radar datasets  # datasets públicos de Steam (ver «Datasets públicos»)
 ```
 
 ## Setup
@@ -241,7 +242,7 @@ Los tests mockean Steam e ITAD (no hacen red) e incluyen un recorrido completo `
 
 ## Datasets públicos
 
-`deal-radar datasets` junta datasets públicos de Steam en una tabla propia de la base (`dataset_catalog`, una fila por juego y fuente), para cruzarlos con lo que ya tiene el proyecto. Los archivos van en `data/datasets/<fuente>/` y no se suben a git.
+`deal-radar datasets` junta datasets públicos de Steam en una tabla propia de la base (`dataset_catalog`, una fila por juego y fuente), para cruzarlos con lo que ya tiene el proyecto. Los archivos van en `data/datasets/<fuente>/` y no se suben a git. Antes de usar un archivo bajado a mano conviene revisarlo: los `.zip` de Mendeley traen solo `.csv` (sin ejecutables ni rutas raras) y el importador no ejecuta nada de su contenido.
 
 ```
 uv run deal-radar datasets            # estado: qué fuentes están, cuántos juegos y cuántos de la familia
@@ -250,6 +251,43 @@ uv run deal-radar datasets import     # normaliza lo bajado a la tabla
 uv run deal-radar datasets show Hades # todo lo que se sabe de un juego, de todas las fuentes
 ```
 
-Fuentes: el catálogo de FronkonGames en Hugging Face (fecha de salida, precio de lista, dueños estimados, Metacritic, reseñas, horas promedio, géneros) y el historial de precios 2019-2020 de Mendeley, que bloquea la descarga automática: se baja a mano del navegador. Mendeley: dejá `PriceHistory.zip` (y, si querés nombre y fecha de salida, `applicationInformation.csv`) en `data/datasets/mendeley/` y corré `datasets import`; sus precios diarios (US$, abril de 2019 a agosto de 2020) entran como una fuente más de mínimos históricos: se usa solo si no hay otro mínimo o si es más bajo que el conocido, y se traslada a tu tienda por proporción como el de GG.deals. Si los precios vienen en centavos (sin decimales) se detecta solo. Para sumar otra fuente (por ejemplo un dataset de Kaggle, que pide iniciar sesión) hay que agregar su importador en `datasets.py`.
+### Datasets usados y dónde bajarlos
+
+| Fuente | Qué aporta | Enlace | Descarga |
+|---|---|---|---|
+| **Steam Games Dataset** (FronkonGames, Hugging Face) | Catálogo de ~124.000 juegos: fecha de salida, precio de lista (US$), dueños estimados, Metacritic, reseñas, horas jugadas, géneros y categorías. Sin historial de precios. | <https://huggingface.co/datasets/FronkonGames/steam-games-dataset> | Automática: `deal-radar datasets fetch` |
+| **Steam Games Dataset: player count history, price history and data about games** (Mendeley Data, DOI [10.17632/ycy3sy3vj2.1](https://doi.org/10.17632/ycy3sy3vj2.1), publicado el 17/08/2020) | Precio diario en US$ de 1.512 juegos, del 07/04/2019 al 12/08/2020, y nombre y fecha de salida de cada título. | <https://data.mendeley.com/datasets/ycy3sy3vj2/1> | Manual, desde el navegador (Mendeley bloquea la descarga automática) |
+
+Al buscarlo en Mendeley usá el título completo o el enlace de arriba: «STEAM» también nombra a la educación (ciencia, tecnología, ingeniería, arte y matemática) y salen otros datasets que no tienen que ver.
+
+Otras fuentes conocidas que **no** se importan hoy (las dos primeras son del mismo tipo que las usadas):
+- [Steam Store Games (Kaggle, nikdavis)](https://www.kaggle.com/datasets/nikdavis/steam-store-games): ficha de unos 27.000 juegos, sin historial de precios. Kaggle pide iniciar sesión.
+- [Steam Games Dataset (Kaggle, fronkongames)](https://www.kaggle.com/datasets/fronkongames/steam-games-dataset): la misma base que ya se baja de Hugging Face.
+- [IsThereAnyDeal](https://isthereanydeal.com/): historial de precios completo y por región, pero hoy no hay claves nuevas (ver «Sin clave de ITAD»).
+- SteamDB tiene el historial más completo, pero no ofrece API ni descarga masiva y no se consulta.
+
+Los datasets son de terceros y cada uno tiene su propia licencia: revisala en la página de origen antes de redistribuir los archivos o los datos derivados (acá no se suben a git).
+
+### Cómo importar cada fuente
+
+Los archivos van en `data/datasets/<fuente>/` (junto a la base; git la ignora). `datasets import` se puede repetir sin duplicar nada: cada fuente borra sus filas y las vuelve a escribir, y una fuente sin archivo se informa como «sin importar» sin tocar lo ya cargado. El formato exacto que espera cada importador está comentado en [datasets.py](src/deal_radar/datasets.py).
+
+**1. Hugging Face (automática).** Catálogo de FronkonGames de ~124.000 juegos: fecha de salida, precio de lista, dueños estimados, Metacritic, reseñas, horas promedio y géneros.
+
+```bash
+uv run deal-radar datasets fetch     # baja games.parquet (~190 MB) a data/datasets/huggingface-fronkon/
+uv run deal-radar datasets import
+uv run deal-radar datasets           # estado: juegos por fuente y cuántos son de la familia
+```
+
+**2. Mendeley (manual).** Precios diarios de 1.512 juegos, de abril de 2019 a agosto de 2020. Mendeley bloquea la descarga automática, así que se baja desde el navegador:
+
+1. Abrí <https://data.mendeley.com/datasets/ycy3sy3vj2/1> y bajá `PriceHistory.zip`; si querés nombre y fecha de salida, también `applicationInformation.csv`. El dataset trae además géneros, tags, idiomas y la cantidad de jugadores por hora (`PlayerCountHistoryPart1.zip` y `Part2`, ~880 MB que descomprimen a más de 6 GB): hoy no se importan y no hace falta bajarlos.
+2. Dejalos en `data/datasets/mendeley/`. **No extraigas el zip**: el importador busca ese nombre.
+3. `uv run deal-radar datasets import`. Informa cuántos juegos tenían precios.
+
+Cada `.csv` del zip es un juego (el appid es el primer número del nombre del archivo) y necesita las columnas `Date`, `Initialprice` y `Finalprice`; el descuento se recalcula con los precios. El dataset no declara la unidad (en la copia real vienen en dólares, con centavos): si ningún precio tiene decimales se toman como centavos. Las fechas de salida de `applicationInformation.csv` vienen como `21-Dec-17`; también se leen `2018-01-02` y `15-03-2019`. Sus precios entran como una fuente más de mínimos históricos: se usa solo si no hay otro mínimo o si es más bajo que el conocido, y se traslada a tu tienda por proporción como el de GG.deals. `datasets` (estado) cuenta solo el catálogo, así que sin `applicationInformation.csv` esta fuente aparece con 0 juegos aunque los precios sí estén cargados. Cubre pocos títulos y de 2019 a 2020: en la lista de deseos de la familia alcanza a 68 de 621 juegos.
+
+**3. Otra fuente (por ejemplo Kaggle, que pide iniciar sesión).** Hay que agregar su importador en [datasets.py](src/deal_radar/datasets.py): un `Source` en `SOURCES`, una función `import_<fuente>(store, path)` que borre sus filas, inserte en `dataset_catalog` y/o `dataset_prices` (US$) y devuelva cuántos juegos cargó, su alta en `IMPORTERS` y un test con un archivo mínimo. Si son precios, además hay que enchufarla donde se arman los mínimos históricos (hoy el código nombra solo a `mendeley`). Los pasos están comentados junto a `IMPORTERS`.
 
 **Qué se usa del catálogo en el análisis:** en la ficha de cada juego de la lista de deseos, las horas de juego típicas (mediana de la comunidad, que no se infla con los pocos que juegan cientos de horas), cuánto cuesta cada hora a este precio (verde hasta US$0,50 por hora, rojo desde US$2), los dueños estimados y cuánto hace que salió; en la lista, el orden «menor costo por hora de juego»; y en *Análisis → Deseos*, la tarjeta «Valor por hora» con los 15 mejores y los 10 más caros. Es una referencia de la comunidad, no de tu grupo, y no cambia los veredictos. Sin catálogo importado todo sigue igual.

@@ -3,6 +3,32 @@
 Cada fuente es un archivo bajado a `data/datasets/<fuente>/` y un importador que lo normaliza: una fila por
 (appid, fuente) con los datos que se pueden vincular a un juego. Las fuentes se pueden sumar o cambiar más
 adelante sin tocar el resto: lo que cambia es el importador. Los archivos no se suben a git.
+
+DATASETS USADOS Y DÓNDE BAJARLOS
+    - Hugging Face, FronkonGames (automático, `datasets fetch`):
+      https://huggingface.co/datasets/FronkonGames/steam-games-dataset
+    - Mendeley Data, «Steam Games Dataset : Player count history, Price history and data about games»
+      (DOI 10.17632/ycy3sy3vj2.1; a mano desde el navegador, bloquea las descargas automáticas):
+      https://data.mendeley.com/datasets/ycy3sy3vj2/1
+      Archivos que se usan: PriceHistory.zip y, opcional, applicationInformation.csv.
+    Cada dataset es de terceros y tiene su licencia: se consulta en la página de origen.
+
+CÓMO IMPORTAR UN DATASET
+    1. Los archivos van en `data/datasets/<fuente>/` (junto a la base; git ignora esa carpeta). Las fuentes
+       automáticas las baja `deal-radar datasets fetch`; las manuales (Mendeley bloquea las descargas
+       automáticas) se bajan desde el navegador y se dejan en esa carpeta, que se crea a mano si no existe.
+    2. `deal-radar datasets import` corre el importador de cada fuente cuyo archivo esté. Se puede repetir
+       las veces que haga falta: cada importador borra primero sus propias filas (`WHERE source = ...`) y las
+       vuelve a escribir, y una fuente sin archivo se informa como «sin importar» sin tocar lo ya cargado.
+    3. `deal-radar datasets` (estado) cuenta juegos por fuente y cuántos son de la familia;
+       `deal-radar datasets show <título>` muestra todo lo que se sabe de un juego (`unified`).
+
+DÓNDE QUEDAN LOS DATOS
+    - `dataset_catalog`: una fila por (appid, fuente) con ficha del juego (fecha de salida, dueños, horas
+      típicas, reseñas...). El análisis la lee con `Store.catalog_for` (horas típicas y costo por hora).
+    - `dataset_prices`: una fila por (appid, fuente, día) con precio de lista y cobrado en US$.
+      `Store.dataset_lows` saca de ahí el mínimo de cada juego, que entra como una fuente más de mínimos
+      históricos (solo cuenta si no hay otro mínimo o si es más bajo).
 """
 
 from __future__ import annotations
@@ -42,7 +68,7 @@ SOURCES: tuple[Source, ...] = (
     Source(
         "mendeley", "Steam Games Dataset: player count, price history (Mendeley Data)",
         "https://data.mendeley.com/datasets/ycy3sy3vj2/1", ("PriceHistory.zip",), False,
-        "precios diarios (US$) de abril de 2019 a agosto de 2020 de ~2.000 juegos; se baja a mano (Mendeley bloquea las descargas automáticas); "
+        "precios diarios (US$) de abril de 2019 a agosto de 2020 de 1.512 juegos; se baja a mano (Mendeley bloquea las descargas automáticas); "
         "applicationInformation.csv, si está, suma nombre y fecha de salida",
     ),
 )
@@ -68,6 +94,14 @@ def fetch_hf(folder: Path, *, force: bool = False) -> Path:
     return target
 
 
+# --- Hugging Face (FronkonGames/steam-games-dataset) ---------------------------------------------------------
+# Archivo esperado: data/datasets/huggingface-fronkon/games.parquet (~190 MB; `datasets fetch` lo baja solo).
+# Columnas que se leen: appID, name, release_date ("Mar 5, 2021" o "Mar 2021"), price (US$), estimated_owners
+# ("20000 - 50000"), peak_ccu, metacritic_score (0 = sin dato), positive, negative, recommendations, achievements,
+# average_playtime_forever y median_playtime_forever (en minutos) y las listas genres, categories, developers y
+# publishers (se guardan como JSON). Descripciones, imágenes y etiquetas no se importan para no inflar la base.
+# Si el dataset cambia el nombre de una columna, el importador falla en DuckDB con el nombre faltante: se ajusta
+# en el SELECT de abajo.
 def import_fronkon(store: Store, path: Path) -> int:
     """Catálogo de Hugging Face -> `dataset_catalog`. Solo columnas livianas (nada de descripciones ni imágenes)."""
     source = "huggingface-fronkon"
@@ -137,6 +171,21 @@ def _price_rows(text: str):
             yield day, initial, final
 
 
+# --- Mendeley Data (player count, price history) ------------------------------------------------------------
+# Descarga manual: https://data.mendeley.com/datasets/ycy3sy3vj2/1 (hay que usar el navegador). Dejar en
+# data/datasets/mendeley/:
+#   - PriceHistory.zip (obligatorio, sin extraer: el importador busca ese nombre): un .csv por juego, y el appid es
+#     el primer número del nombre de cada archivo.
+#     Cada .csv debe tener las columnas Date, Initialprice y Finalprice (mayúsculas y guiones bajos no importan);
+#     Discount se ignora porque el descuento se recalcula con los dos precios. Las fechas pueden venir como
+#     2019-04-07, 07-04-2019 o 07/04/2019 (día primero).
+#   - applicationInformation.csv (opcional, al lado del zip): columnas appid, name y releasedate. Suma nombre y
+#     fecha de salida en `dataset_catalog`; sin él solo se cargan los precios.
+# Unidad de los precios: el dataset no la declara y la API de Steam los da en centavos. Si ningún precio tiene
+# decimales se toman como centavos (÷100); si alguno tiene, se toman como dólares. Cubre abril de 2019 a agosto
+# de 2020, así que sirve para mínimos de ese período, no para precios de hoy.
+# Para verificar: `datasets import` informa cuántos juegos tenían precios. `datasets` (estado) cuenta solo el catálogo,
+# así que sin applicationInformation.csv esta fuente aparece con 0 aunque los precios sí se hayan cargado.
 def import_mendeley(store: Store, path: Path) -> int:
     """Precios diarios de Mendeley -> `dataset_prices`, y nombre y fecha de salida -> `dataset_catalog` si está
     applicationInformation.csv. El dataset no dice en qué unidad vienen los precios (la API de Steam los da en
@@ -171,7 +220,7 @@ def import_mendeley(store: Store, path: Path) -> int:
             """
             INSERT INTO dataset_catalog (appid, source, name, release_date)
             SELECT TRY_CAST(appid AS INTEGER), ?, name,
-                   COALESCE(TRY_STRPTIME(releasedate, '%Y-%m-%d'), TRY_STRPTIME(releasedate, '%d-%m-%Y'), TRY_STRPTIME(releasedate, '%b %d, %Y'))::DATE
+                   COALESCE(TRY_STRPTIME(releasedate, '%Y-%m-%d'), TRY_STRPTIME(releasedate, '%d-%m-%Y'), TRY_STRPTIME(releasedate, '%b %d, %Y'), TRY_STRPTIME(releasedate, '%d-%b-%y'))::DATE
             FROM read_csv(?, header=true, all_varchar=true, ignore_errors=true)
             WHERE TRY_CAST(appid AS INTEGER) IS NOT NULL
             QUALIFY row_number() OVER (PARTITION BY TRY_CAST(appid AS INTEGER)) = 1
@@ -181,6 +230,15 @@ def import_mendeley(store: Store, path: Path) -> int:
     return len(apps)
 
 
+# PARA SUMAR OTRA FUENTE (por ejemplo un dataset de Kaggle, que pide iniciar sesión y se baja a mano):
+#   1. Agregar un `Source` a SOURCES (su `key` es la carpeta dentro de data/datasets/ y el valor de `source`).
+#   2. Escribir `import_<fuente>(store, path) -> int`: borrar sus filas (`DELETE ... WHERE source = key`), insertar en
+#      `dataset_catalog` (columnas que no tenga, en NULL) y/o `dataset_prices` (US$, una fila por appid y día), y
+#      devolver cuántos juegos cargó. Tiene que poder repetirse sin duplicar.
+#   3. Registrarla acá: {key: ("nombre del archivo esperado", import_<fuente>)}.
+#   4. Un catálogo se usa solo en el análisis; un dataset de precios además tiene que enchufarse donde se arman los
+#      mínimos históricos (cli.py, junto al `dataset_lows("mendeley")`), porque hoy esa fuente está nombrada ahí.
+#   5. Agregar un test con un archivo mínimo en tests/test_datasets.py.
 IMPORTERS = {"huggingface-fronkon": ("games.parquet", import_fronkon), "mendeley": ("PriceHistory.zip", import_mendeley)}
 
 
