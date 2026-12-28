@@ -19,7 +19,7 @@ from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .backtest import run_backtest
-from .budget import build_budget
+from .budget import build_budget, build_plan
 from .purchases import hours_per_money, load_json, normalize_title, read_history, summarize
 from .purchases_import import clean, purchases_dir, read_gifts_to, set_gift_recipient, to_doc, write_doc
 from .achievements import build_achievements
@@ -786,6 +786,18 @@ def _recommendations(store: Store, reports, details: dict, dlc_map: dict, engage
     return result
 
 
+def _plan(store: Store, settings: Settings, reports, family, recommendations: dict | None, today: date, fx_kind: str | None) -> dict | None:
+    """Presupuesto con rango por integrante (lo que se suele gastar por trimestre) y qué conviene comprar, y quién, dentro de él."""
+    members = store.members()
+    transactions = {name: txs for sid, name in members.items() if (txs := store.purchases(sid))}
+    if not transactions:
+        return None
+    series = load_history(fx_kind or "bolsa", settings.db_path.parent, utcnow(), make_client)
+    rate = (lambda day: rate_on(series, day)) if series else (lambda day: None)
+    budget = build_budget(transactions, rate, today)
+    return build_plan(budget, reports, family.games if family else {}, (recommendations or {}).get("fit") or {}, today)
+
+
 def _achievements(store: Store, reports, library_prices: dict, settings: Settings | None = None) -> dict | None:
     """Aporte y uso cruzado por integrante; el precio de lista sale de la wishlist y de las fotos."""
     prices = {a: p.regular or p.price for a, p in library_prices.items()}
@@ -928,6 +940,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         names = {a: d.get("name") for a, (d, _) in store.external(DLC_NAMES).items()}
         dlc_map = build_dlc_map(details, names)
         recommendations = _recommendations(store, reports, details, dlc_map, engagement)
+        plan = _plan(store, settings, reports, family, recommendations, today, getattr(args, "fx_kind", None))
         base_titles = {**store.titles(), **{a: d["name"] for a, d in details.items() if d and d.get("name")}}
         owned_appids = {a for lib in store.member_libraries().values() for a in lib}
         dlc = annotate_games((purchases or {}).get("games") or [], dlc_map, base_titles, owned_appids)
@@ -948,6 +961,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         playtime=playtime,
         engagement=engagement,
         recommendations=recommendations,
+        plan=plan,
         owned_hours=owned_hours,
         library_prices=library_prices,
         achievements=achievements,

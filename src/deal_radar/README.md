@@ -61,6 +61,12 @@ CheapShark limita las consultas, así que se piden de a una por segundo y hasta 
 
 Con las compras cargadas hasta ahora ningún integrante gasta un monto fijo (variación de 0,67 a 0,81) y el grupo es variable (0,53) con un nivel que sube: unos US$105 por trimestre en los últimos 8, contra US$76 en los 4 anteriores. Solo 16 a 27 % del gasto cae dentro de una estacional.
 
+### Presupuesto con rango y qué comprar
+
+`build_plan` (en `budget.py`) arma la tarjeta **Presupuesto y qué comprar** de la web. Como el gasto no es fijo, cada integrante con historial tiene un **rango**: la mediana (lo típico) y los cuartiles (bajo y alto) de sus últimos 8 trimestres, y lo que le queda del trimestre. Si al trimestre en curso le quedan menos de 21 días, se planifica el que viene con nada gastado.
+
+La lista son los juegos en COMPRAR que nadie del grupo tiene ya cubiertos por Préstamo familiar y que le interesan a alguien (lo tiene en su lista, o su afinidad es de 60 % o más). **Prioridad** = 0,5 interés (la mayor afinidad entre los interesados; 0,5 si solo está en una lista) + 0,3 oferta (mitad descuento, mitad cercanía al mínimo histórico) + 0,2 demanda (cuántos lo quieren, hasta 3). **Compra** quien más margen típico le queda entre los interesados con historial, y cada compra se descuenta de su margen. Cada fila dice si **entra** (dentro de lo típico), si entra solo en el **rango alto**, si **supera** lo que suele gastar o si nadie de los interesados tiene **historial**. Quien no tiene compras cargadas no recibe presupuesto. No es un tope: es una referencia de cuánto se suele gastar.
+
 ### Pila de pendientes
 
 `build_backlog` (en `recommend.py`) arma, por integrante, lo que ya tiene en la biblioteca y conviene jugar antes de comprar otra cosa: los juegos **sin tocar** (menos de 1 h) y los de historia **a medio terminar** (en pausa o sin terminar, con menos de la mitad de lo estimado; sale de [Avance e interés](#avance-e-interés)). Se ordenan con la mezcla de afinidad y popularidad (cada una en desvíos sobre su propia biblioteca), que fue la que mejor separó lo jugado de lo no jugado en la validación. Cada fila trae la afinidad contra el mejor de la pila, por qué (juegos y etiquetas), reseñas y el precio de lista del catálogo; el encabezado suma cuántos juegos hay sin tocar y su valor a precio de lista. Solo cuenta lo que Steam registra: lo jugado fuera de Steam figura como sin tocar.

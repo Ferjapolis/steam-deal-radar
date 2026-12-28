@@ -1706,6 +1706,30 @@
       el("p", "El precio de lista es el del catálogo público (puede estar desactualizado) y «llegó a bajar» es el mayor descuento que se le conoce, cuando hay dato. Mirá el precio de hoy en Steam antes de comprar.", "muted"));
   }
 
+  function buildPlan() {
+    const p = data.plan;
+    if (!p?.items?.length) return null;
+    const names = crew.filter((n) => p.budgets[n]);
+    const budgets = table(["Integrante", "Suele gastar (mediana)", "Rango (cuartiles)", "Gastado en el trimestre", "Margen típico"], names.map((n) => {
+      const b = p.budgets[n];
+      return [n, usd(b.typical, 0), `${usd(b.low, 0)} a ${usd(b.high, 0)}`, usd(b.spent, 0), usd(b.left_typical, 0)];
+    }));
+    const STATUS = { "entra": "entra en lo que suele gastar", "rango alto": "entra solo en el rango alto", "supera": "supera lo que suele gastar", "sin historial": "nadie de los interesados tiene historial de compras" };
+    const rows = table(["Juego", "Precio", "Compra", "Interesados", "Afinidad", "Encaja"], p.items.map((g) => {
+      const link = Object.assign(el("a", g.title, "ext"), { href: `https://store.steampowered.com/app/${g.appid}/`, target: "_blank", rel: "noopener" });
+      const price = `${usd(g.price)}${g.cut ? ` (−${g.cut}%)` : ""}${g.at_low ? " · en su mínimo" : ""}`;
+      return [link, price, g.buyer ?? "—", g.interested.join(", "), g.fit != null ? `${g.fit}%` : "—",
+        Object.assign(el("span", g.status, g.status === "entra" ? "chip owned" : "chip"), { title: STATUS[g.status] })];
+    }));
+    const note = p.without_history.length ? `Sin historial de compras cargado: ${p.without_history.join(", ")} (no se les asigna presupuesto).` : "";
+    return playCard(`Presupuesto y qué comprar (${p.quarter})`,
+      el("p", `Lo que cada persona suele gastar por trimestre, según los últimos ${Object.values(p.budgets)[0].quarters} trimestres: la mediana y el rango entre cuartiles.${p.days_left === null ? " Al trimestre en curso le quedan pocos días: se planifica el que viene." : ""}`, "muted"),
+      budgets, el("h4", "Qué conviene comprar primero"),
+      el("p", "Orden por prioridad: interés (afinidad de los interesados) 50 %, oferta (descuento y cercanía al mínimo) 30 % y cuántos lo quieren 20 %. Compra quien más margen típico le queda entre los interesados, y cada compra descuenta de su margen. Solo juegos en COMPRAR que nadie del grupo tiene ya cubiertos por Préstamo familiar.", "muted"),
+      rows, ...(note ? [el("p", note, "muted")] : []),
+      el("p", "El presupuesto es un rango de lo que se suele gastar, no un tope: el gasto del grupo es irregular (ver deal-radar budget).", "muted"));
+  }
+
   function buildBacklog() {
     const b = data.recommendations?.backlog, names = crew.filter((n) => b?.[n]?.items?.length);
     if (!names.length) return null;
@@ -1733,7 +1757,7 @@
   function buildAnProfile(box) {
     if (box.dataset.built) return;
     box.dataset.built = "1";
-    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildBacklog(), buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
+    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildPlan(), buildBacklog(), buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
     const nodes = [];
     for (const group of [top, more, wide]) if (group.length) { const pair = el("div", "", "pair"); pair.append(...group); nodes.push(pair); }
     box.replaceChildren(...(nodes.length ? nodes : [el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")]));

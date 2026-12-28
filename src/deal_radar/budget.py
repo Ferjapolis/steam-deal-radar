@@ -145,3 +145,106 @@ def build_budget(
         "in_sales": sales,
         "all_sales": spend_in_sales([t for ts in transactions_by_member.values() for t in ts], events, rate_on) if events else None,
     }
+
+
+# --- presupuesto con rango y propuestas ----------------------------------------------------
+
+RECENT_QUARTERS = 8
+MIN_DAYS_LEFT = 21  # con menos días que esto, se planifica el trimestre que viene
+FIT_MIN = 60  # afinidad (de recommend.py) desde la que se considera que a alguien le interesa un juego
+W_INTEREST, W_DEAL, W_DEMAND = 0.5, 0.3, 0.2
+
+
+def budget_range(series: list[dict]) -> dict | None:
+    """Lo que se suele gastar por trimestre: mediana (típico) y cuartiles (rango) de los últimos 8 trimestres."""
+    values = [s["usd"] for s in series][-RECENT_QUARTERS:]
+    if len(values) < 4:
+        return None
+    q1, median, q3 = statistics.quantiles(values, n=4, method="inclusive")
+    return {"low": round(q1, 2), "typical": round(median, 2), "high": round(q3, 2), "quarters": len(values)}
+
+
+def plan_quarter(today: date) -> tuple[int, int]:
+    """(trimestre a planificar, días que le quedan al actual): el que viene si al actual le quedan pocos días."""
+    current = quarter_of(today)
+    following = current + 1
+    days_left = (date(following // 4, following % 4 * 3 + 1, 1) - today).days
+    return (current if days_left >= MIN_DAYS_LEFT else current + 1), days_left
+
+
+def build_plan(
+    budget: dict, reports: list, family_games: dict, fits: dict, today: date, *, top: int = 25
+) -> dict | None:
+    """Qué comprar y quién, dentro de lo que se suele gastar.
+
+    - **Presupuesto** de cada integrante con historial: típico (mediana), rango (cuartiles) y lo que falta del trimestre
+      que se planifica (si al actual le quedan menos de 21 días, el que viene, sin nada gastado).
+    - **Interesados** en un juego: quienes lo tienen en su lista y a quienes les calza (afinidad de `fits`, 60 % o más).
+    - **Prioridad** = 0,5 interés (la mayor afinidad entre los interesados) + 0,3 oferta (descuento y cercanía al mínimo)
+      + 0,2 demanda (cuántos lo quieren). Sin afinidad calculada, estar en una lista vale 0,5.
+    - **Quién compra**: de los interesados con historial, el que más margen típico le queda (después de lo ya asignado).
+    - **Entra**: dentro del margen típico, dentro del rango alto, o supera lo que suele gastar."""
+    quarter, days_left = plan_quarter(today)
+    current = quarter_of(today)
+    budgets: dict[str, dict] = {}
+    for who, info in budget["members"].items():
+        rng = budget_range(info["series"]) if info.get("enough") else None
+        if not rng:
+            continue
+        spent = 0.0 if quarter != current else info["current"]["usd"]
+        budgets[who] = {**rng, "spent": round(spent, 2), "left_typical": round(max(rng["typical"] - spent, 0), 2), "left_high": round(max(rng["high"] - spent, 0), 2)}
+    if not budgets:
+        return None
+    group_info = budget.get("group")
+    group_range = budget_range(group_info["series"]) if group_info and group_info.get("enough") else None
+    candidates = []
+    for r in reports:
+        if r.verdict != "COMPRAR" or not r.current_price:
+            continue
+        fam = family_games.get(r.appid)
+        if fam and fam.coverage == "covered":
+            continue  # alguien del grupo ya lo tiene y se presta
+        wanted = list(fam.wanted_by) if fam else []
+        liked = {f["member"]: f["fit"] for f in fits.get(r.appid, [])}
+        interested = sorted(set(wanted) | {m for m, f in liked.items() if f >= FIT_MIN})
+        if not interested:
+            continue
+        interest = max([liked.get(m, 50) for m in interested]) / 100
+        low_ratio = min(r.low_price / r.current_price, 1.0) if r.low_price else 0.5
+        deal = 0.5 * min(r.current_cut / 75, 1.0) + 0.5 * low_ratio
+        demand = min(len(wanted) / 3, 1.0)
+        priority = W_INTEREST * interest + W_DEAL * deal + W_DEMAND * demand
+        candidates.append((priority, r, interested, wanted, liked, fam))
+    candidates.sort(key=lambda c: -c[0])
+
+    left = {who: b["left_typical"] for who, b in budgets.items()}
+    left_high = {who: b["left_high"] for who, b in budgets.items()}
+    items = []
+    for priority, r, interested, wanted, liked, fam in candidates[:top]:
+        eligible = [m for m in interested if m in budgets]
+        buyer = max(eligible, key=lambda m: (left[m], liked.get(m, 0))) if eligible else None
+        price = r.current_price
+        if buyer is None:
+            status = "sin historial"
+        elif price <= left[buyer]:
+            status = "entra"
+        elif price <= left_high[buyer]:
+            status = "rango alto"
+        else:
+            status = "supera"
+        if buyer and status in ("entra", "rango alto"):
+            left[buyer] = max(left[buyer] - price, 0)
+            left_high[buyer] = max(left_high[buyer] - price, 0)
+        items.append({
+            "appid": r.appid, "title": r.title, "price": round(price, 2), "regular": r.regular, "cut": r.current_cut,
+            "at_low": bool(r.low_price and r.current_price <= r.low_price * 1.02), "priority": round(priority, 2),
+            "buyer": buyer, "interested": interested, "wanted_by": wanted,
+            "fit": max((liked[m] for m in interested if m in liked), default=None),
+            "coverage": fam.coverage if fam else None, "status": status,
+            "left_after": round(left[buyer], 2) if buyer else None,
+        })
+    return {
+        "quarter": label(quarter), "days_left": days_left if quarter == current else None, "current_quarter": label(current),
+        "budgets": budgets, "group": group_range, "items": items,
+        "without_history": sorted({m for it in items for m in it["interested"]} - set(budgets)),
+    }

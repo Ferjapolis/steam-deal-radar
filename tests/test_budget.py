@@ -68,3 +68,65 @@ def test_group_sums_members_by_quarter():
     group = {s["quarter"]: s["usd"] for s in out["group"]["series"]}
     assert group["2024-T1"] == 40.0 and group["2024-T4"] == 30.0 and group["2025-T1"] == 10.0 and group["2025-T2"] == 30.0
     assert set(out["members"]) == {"Ana", "Beto"}
+
+
+def _report(appid, price, cut=50, low=None, title=None, verdict="COMPRAR"):
+    from types import SimpleNamespace
+    return SimpleNamespace(appid=appid, title=title or f"J{appid}", verdict=verdict, current_price=price, regular=price * 2, current_cut=cut, low_price=low)
+
+
+def _history(per_quarter: float, quarters: int = 8, start=date(2023, 1, 1)):
+    """Compras de `per_quarter` dólares en cada uno de `quarters` trimestres desde `start`."""
+    q0 = quarter_of(start)
+    return [tx(date((q0 + i) // 4, (q0 + i) % 4 * 3 + 2, 10), per_quarter) for i in range(quarters)]
+
+
+def test_budget_range_uses_median_and_quartiles_of_the_last_eight():
+    from deal_radar.budget import budget_range
+
+    series = [{"usd": v} for v in [500, 10, 20, 30, 40, 50, 60, 70, 80]]  # el 500 queda afuera: son los últimos 8
+    assert budget_range(series) == {"low": 27.5, "typical": 45.0, "high": 62.5, "quarters": 8}
+    assert budget_range([{"usd": 1}] * 3) is None
+
+
+def test_plan_picks_the_buyer_with_most_room_and_discounts_each_purchase():
+    from types import SimpleNamespace
+    from deal_radar.budget import build_plan, plan_quarter
+
+    today = date(2025, 2, 10)  # le quedan 50 días al trimestre
+    budget = build_budget({"Ana": _history(100.0), "Beto": _history(40.0)}, lambda d: None, today)
+    fam = lambda wanted, coverage=None: SimpleNamespace(wanted_by=wanted, coverage=coverage)
+    plan = build_plan(
+        budget,
+        [_report(1, 60.0, low=60.0), _report(2, 50.0), _report(3, 30.0), _report(4, 5.0, verdict="ESPERAR"), _report(5, 10.0)],
+        {1: fam(["Ana", "Beto"]), 2: fam(["Ana", "Beto"]), 3: fam(["Beto"]), 4: fam(["Ana"]), 5: fam(["Ana"], "covered")},
+        {1: [{"member": "Ana", "fit": 90}], 2: [{"member": "Beto", "fit": 70}]},
+        today,
+    )
+    assert plan["quarter"] == "2025-T1" and plan["days_left"] > 21
+    assert plan["budgets"]["Ana"]["typical"] == 100.0 and plan["budgets"]["Beto"]["typical"] == 40.0
+    items = {i["appid"]: i for i in plan["items"]}
+    assert set(items) == {1, 2, 3}  # el 4 no está en COMPRAR y el 5 ya lo tiene cubierto otro
+    assert items[1]["buyer"] == "Ana" and items[1]["status"] == "entra" and items[1]["at_low"] is True
+    assert items[1]["left_after"] == 40.0  # se descontó de su margen
+    assert items[2]["buyer"] == "Beto" and items[2]["status"] == "supera"  # Ana quedó con 40; Beto tiene 40 y el juego sale 50
+    assert items[3]["buyer"] == "Beto" and items[3]["status"] == "entra"
+    assert [i["appid"] for i in plan["items"]][0] == 1  # prioridad: afinidad alta, en su mínimo
+
+
+def test_plan_moves_to_next_quarter_when_few_days_are_left_and_flags_members_without_history():
+    from types import SimpleNamespace
+    from deal_radar.budget import build_plan
+
+    today = date(2025, 3, 25)
+    assert plan_quarter_label(today) == "2025-T2"
+    budget = build_budget({"Ana": _history(100.0) + [tx(date(2025, 3, 20), 30.0)]}, lambda d: None, today)
+    plan = build_plan(budget, [_report(1, 20.0)], {1: SimpleNamespace(wanted_by=["Ana", "Kevin"], coverage=None)}, {}, today)
+    assert plan["quarter"] == "2025-T2" and plan["days_left"] is None
+    assert plan["budgets"]["Ana"]["spent"] == 0.0 and plan["without_history"] == ["Kevin"]
+    assert build_plan(build_budget({}, lambda d: None, today), [], {}, {}, today) is None
+
+
+def plan_quarter_label(today):
+    from deal_radar.budget import plan_quarter
+    return label(plan_quarter(today)[0])
