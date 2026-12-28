@@ -19,11 +19,12 @@ from .history import build_history
 from .pdf import build_print_html, render_pdf
 from .playtime import build_playtime
 from .backtest import run_backtest
+from .budget import build_budget
 from .purchases import hours_per_money, load_json, normalize_title, read_history, summarize
 from .purchases_import import clean, purchases_dir, read_gifts_to, set_gift_recipient, to_doc, write_doc
 from .achievements import build_achievements
 from .fx import KINDS as FX_KINDS, LABELS as FX_LABELS, fx_payload, get_rates, load_history, utcnow
-from .purchases_fx import attribute_gifts, games_table, title_index, to_pesos, web_payload
+from .purchases_fx import attribute_gifts, games_table, rate_on, title_index, to_pesos, web_payload
 from .invested import build_investment, render_page
 from .webapp import WebApp, serve_app
 from .cheapshark import fetch_game, fetch_stores, lookup_game
@@ -1399,6 +1400,55 @@ def cmd_validate(settings: Settings, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_budget(settings: Settings, args: argparse.Namespace) -> int:
+    """¿Se gasta un monto parecido por trimestre? Sirve para ajustar cuántas propuestas de compra tienen sentido."""
+    from rich.table import Table
+
+    if not _has_data(settings):
+        return 1
+    store = Store(settings.db_path)
+    try:
+        members = store.members()
+        transactions = {name: txs for sid, name in members.items() if (txs := store.purchases(sid))}
+    finally:
+        store.close()
+    if not transactions:
+        console.print("[red]No hay compras guardadas: importalas con deal-radar import-purchases.[/]")
+        return 1
+    series = load_history(args.dolar, settings.db_path.parent, utcnow(), make_client)
+    rate = (lambda day: rate_on(series, day)) if series else (lambda day: None)
+    if not series:
+        console.print("[yellow]No pude bajar la cotización: las compras en pesos no se cuentan.[/]")
+    try:
+        events = load_calendar(settings.calendar_path)
+    except OSError:
+        events = None
+    result = build_budget(transactions, rate, date.today(), events)
+    money = lambda v: "—" if v is None else f"US${v:,.0f}".replace(",", ".")
+    table = Table(title="Gasto por trimestre en dólares (compras, regalos y gastos en juegos, menos reembolsos)")
+    for head in ("", "Trimestres", "Promedio", "Mediana", "Desvío", "Variación", "Últimos 8: promedio", "Últimos 4: promedio", "4 anteriores", "Sin compras", "En una estacional", "Lectura"):
+        table.add_column(head, justify="left" if head in ("", "Lectura") else "right")
+    sales = {**result["in_sales"], "Grupo": result["all_sales"]}
+    for who, info in [*result["members"].items(), ("Grupo", result["group"])]:
+        if not info or not info.get("enough"):
+            table.add_row(who, "—", *["—"] * 9, "pocos datos")
+            continue
+        a, r = info["all"], info["recent"]
+        share = (sales.get(who) or {}).get("share_inside")
+        table.add_row(
+            who, str(a["quarters"]), money(a["mean"]), money(a["median"]), money(a["stdev"]), f"{r['cv']:.2f}".replace(".", ","),
+            money(r["mean"]), money(info["last4_mean"]), money(info["previous4_mean"]), str(info["zero_quarters"]),
+            "—" if share is None else f"{share:.0%}", info["verdict"],
+        )
+    console.print(table)
+    g = result["group"]
+    if g and g.get("enough"):
+        console.print("\n[bold]Grupo, trimestre a trimestre (US$):[/] " + "  ".join(f"{s['quarter']}: {s['usd']:,.0f}".replace(",", ".") for s in g["series"][-12:]))
+        console.print(f"[bold]En curso ({g['current']['quarter']}):[/] {money(g['current']['usd'])} hasta hoy. [bold]Promedio por trimestre del año:[/] " + ", ".join(f"{k} {money(v)}" for k, v in g["by_calendar_quarter"].items()))
+    console.print("[dim]Variación = desvío ÷ promedio de los últimos 8 trimestres: hasta 0,35 casi fijo, hasta 0,75 variable, más irregular. Un trimestre sin compras cuenta como cero.[/]")
+    return 0
+
+
 def cmd_calendar(settings: Settings, args: argparse.Namespace) -> int:
     if args.verify:
         return _verify_calendar(settings)
@@ -1514,6 +1564,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_inv.add_argument("--out", default="reports/inversion.html", help="archivo de salida (default reports/inversion.html)")
     p_inv.add_argument("--no-open", action="store_true", help="no abrir en el navegador")
     p_inv.set_defaults(func=cmd_invested)
+
+    p_bud = sub.add_parser("budget", help="gasto por trimestre: ¿se gasta un monto parecido o es irregular?")
+    p_bud.add_argument("--dolar", choices=FX_KINDS, default="bolsa", help="cotización para pasar lo cobrado en pesos a dólares (default bolsa = MEP)")
+    p_bud.set_defaults(func=cmd_budget)
 
     p_val = sub.add_parser("validate", help="mide si los perfiles de las recomendaciones aciertan con lo que cada integrante ya jugó")
     p_val.set_defaults(func=cmd_validate)

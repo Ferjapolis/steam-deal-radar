@@ -9,6 +9,7 @@ uv run deal-radar web       # resumen en el navegador (http://127.0.0.1:9730)
 uv run deal-radar web --lan # ídem, visible desde otros dispositivos de la red
 uv run deal-radar calendar  # próximas ofertas estacionales
 uv run deal-radar validate  # ¿los perfiles de las recomendaciones aciertan con lo ya jugado?
+uv run deal-radar budget    # gasto por trimestre: ¿se gasta un monto parecido o es irregular?
 uv run deal-radar pdf       # resumen en PDF para compartir (reports/resumen_AAAA-MM-DD.pdf)
 uv run deal-radar datasets  # datasets públicos de Steam (ver data/README.md)
 ```

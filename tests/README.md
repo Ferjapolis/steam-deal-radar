@@ -10,6 +10,7 @@ Los tests mockean Steam e ITAD (no hacen red) e incluyen un recorrido completo `
 
 | Archivo | Qué cubre |
 |---|---|
+| `test_budget.py` | Gasto por trimestre: pesos a dólares, trimestres vacíos como cero, lectura fijo / variable / irregular y parte en estacionales. |
 | `test_backtest.py` | Validación de los perfiles contra lo ya jugado: AUC, cuartos y corte por fecha. |
 | `test_analysis.py`, `test_history.py` | El modelo de proyección y la evolución entre syncs. |
 | `test_clients_and_e2e.py` | Clientes de Steam e ITAD con `httpx.MockTransport` y el recorrido completo. |

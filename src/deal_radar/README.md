@@ -17,6 +17,7 @@ El código del proyecto. Volver al [README principal](../../README.md). La web t
 | `deck.py` | Calificación de Valve para Steam Deck de cada juego. |
 | `engagement.py` | Avance de cada integrante en los juegos de historia (horas contra lo estimado) y logros de Steam. |
 | `recommend.py` | Qué juegos de la lista de deseos le van a cada integrante, según lo que juega y termina (etiquetas de usuario de Steam). |
+| `budget.py` | `deal-radar budget`: gasto real por trimestre (en dólares) de cada integrante y del grupo, y si tiende a un monto fijo. |
 | `backtest.py` | `deal-radar validate`: mide si esos perfiles aciertan con lo que cada integrante ya jugó. |
 | `web/`, `webapp.py` | La web y su servidor. |
 | `report.py`, `pdf.py` | Salidas de texto/CSV y el PDF para compartir. |
@@ -53,6 +54,12 @@ CheapShark limita las consultas, así que se piden de a una por segundo y hasta 
 - **Afinidad** = coseno entre ese perfil y las etiquetas del juego, reescalada a 0–100 % contra el mejor candidato de esa persona. Quedan afuera lo que ya tiene y los DLC. La web muestra los 25 mejores por integrante, por qué (los dos juegos de su biblioteca que más se le parecen y las etiquetas en común) y quién más lo quiere; en la ficha de cada juego, a quiénes les va a gustar (60 % o más).
 - No mira el precio: es un orden de gustos. El veredicto de cada juego sigue yendo aparte.
 - **Juegos de afuera de las listas**: del catálogo público (Hugging Face) se toman los de pago con 85 % o más de reseñas positivas y 500 o más reseñas que no están en la lista de deseos ni en ninguna biblioteca, y de ellos los 2.500 mejores por cota inferior de Wilson (95 % de 20 reseñas vale menos que 95 % de 20.000). Se les piden las etiquetas al `sync` (unas 50 consultas la primera vez) y se puntúan con el mismo perfil; lo muy popular pierde hasta 15 % de afinidad para que no se llene de éxitos que ya conocen. Cada fila trae reseñas, precio de lista del catálogo (puede estar desactualizado) y el mayor descuento conocido (GG.deals, CheapShark, Mendeley o SteamCozy, comparado por proporción contra el precio de lista). Los 20 mejores por integrante.
+
+### Gasto por trimestre (`deal-radar budget`)
+
+`budget.py` mide cuánto se gasta de verdad por trimestre, para saber si conviene hablar de un presupuesto fijo. Suma compras, regalos y gastos dentro de juegos, menos reembolsos; lo cobrado en pesos se pasa a dólares con la cotización de ese día (`--dolar`, default bolsa), y la carga de la cartera no cuenta. Los trimestres sin compras valen cero (un monto «fijo» se mide también contra los trimestres en que no se compró nada) y el trimestre en curso queda aparte. La **variación** es el desvío ÷ promedio de los últimos 8 trimestres: hasta 0,35 se lee como casi fijo, hasta 0,75 como variable y más como irregular. También dice qué parte de lo gastado cayó dentro de una estacional de Steam.
+
+Con las compras cargadas hasta ahora ningún integrante gasta un monto fijo (variación de 0,67 a 0,81) y el grupo es variable (0,53) con un nivel que sube: unos US$105 por trimestre en los últimos 8, contra US$76 en los 4 anteriores. Solo 16 a 27 % del gasto cae dentro de una estacional.
 
 ### Pila de pendientes
 
