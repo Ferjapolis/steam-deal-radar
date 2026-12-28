@@ -243,7 +243,7 @@ def _decide(r: GameReport, *, min_cut: int, observations: int) -> None:
             where = ""
             if r.low_source:
                 where = {"GG.deals": " en tiendas oficiales"}.get(r.low_source) or (
-                    " en Steam EE. UU. (2019-2020)" if r.low_source.startswith("Mendeley") else " en cualquier tienda")
+                    " en Steam EE. UU. (2019-2020)" if r.low_source.startswith("Mendeley") else " en Steam EE. UU. (desde 07/2026)" if r.low_source.startswith("SteamCozy") else " en cualquier tienda")
             bits.append(
                 f"en su mínimo histórico{where}" if at_low else f"mínimo histórico{where} {money(r.low_price)}"
             )

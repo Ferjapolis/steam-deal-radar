@@ -513,12 +513,13 @@ def _known_lows(store: Store) -> dict[int, tuple[float, date | None, str, float]
             other = lows.get(appid)  # la fecha de CheapShark vale solo si es el mismo mínimo
             same = other is not None and abs(other[0] - low) <= max(0.01, 0.01 * low)
             lows[appid] = (low, other[1] if same else None, "GG.deals", data["us_regular"])
-    for appid, (low, day, regular) in store.dataset_lows("mendeley").items():  # abril 2019 - agosto 2020
-        other = lows.get(appid)
-        # solo si no había mínimo o es más profundo que el conocido: se compara la proporción mínimo / precio de lista
-        # (no los dólares), porque el mínimo se traslada a cada tienda por esa proporción y la lista de 2019 era otra
-        if other is None or (regular and low / regular < other[0] / other[3] * 0.99):
-            lows[appid] = (low, day, "Mendeley (2019-2020)", regular)
+    for source, label in (("mendeley", "Mendeley (2019-2020)"), ("steamcozy-prices", "SteamCozy (desde 07/2026)")):
+        for appid, (low, day, regular) in store.dataset_lows(source).items():
+            other = lows.get(appid)
+            # solo si no había mínimo o es más profundo que el conocido: se compara la proporción mínimo / precio de lista
+            # (no los dólares), porque el mínimo se traslada a cada tienda por esa proporción y la lista de 2019 era otra
+            if other is None or (regular and low / regular < other[0] / other[3] * 0.99):
+                lows[appid] = (low, day, label, regular)
     return lows
 
 
@@ -876,10 +877,14 @@ def cmd_datasets(settings: Settings, args: argparse.Namespace) -> int:
         try:
             with console.status("Bajando el catálogo de Hugging Face (~190 MB)..."):
                 path = ds.fetch_hf(folder, force=args.force)
-        except httpx.HTTPError as exc:
+            console.print(f"Catálogo de Hugging Face en [bold]{path}[/].")
+            with console.status("Bajando o actualizando SteamCozy con git (la primera vez, ~1,7 GB)..."):
+                path = ds.fetch_steamcozy(folder)
+            console.print(f"SteamCozy en [bold]{path}[/].")
+        except (httpx.HTTPError, RuntimeError) as exc:
             console.print(f"[red]No pude bajarlo: {exc}[/]")
             return 1
-        console.print(f"Catálogo de Hugging Face en [bold]{path}[/]. Corré `deal-radar datasets import`.")
+        console.print("Corré `deal-radar datasets import`.")
         return 0
     store = Store(settings.db_path)
     try:

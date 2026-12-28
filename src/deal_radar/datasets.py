@@ -11,6 +11,8 @@ DATASETS USADOS Y DÓNDE BAJARLOS
       (DOI 10.17632/ycy3sy3vj2.1; a mano desde el navegador, bloquea las descargas automáticas):
       https://data.mendeley.com/datasets/ycy3sy3vj2/1
       Archivos que se usan: PriceHistory.zip y, opcional, applicationInformation.csv.
+    - SteamCozy (automático, `datasets fetch` hace `git clone` y después `git pull`; MIT):
+      https://github.com/scos-lab/steamcozy-prices
     Cada dataset es de terceros y tiene su licencia: se consulta en la página de origen.
 
 CÓMO IMPORTAR UN DATASET
@@ -36,6 +38,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import subprocess
 import tempfile
 import zipfile
 from dataclasses import dataclass
@@ -71,6 +74,12 @@ SOURCES: tuple[Source, ...] = (
         "precios diarios (US$) de abril de 2019 a agosto de 2020 de 1.512 juegos; se baja a mano (Mendeley bloquea las descargas automáticas); "
         "applicationInformation.csv, si está, suma nombre y fecha de salida",
     ),
+    Source(
+        "steamcozy-prices", "steamcozy-prices (GitHub, scos-lab)",
+        "https://github.com/scos-lab/steamcozy-prices", ("watchlist.json",), True,
+        "precio de la tienda de EE. UU. (US$) de ~8.000 juegos, dos veces por día desde el 11/07/2026 (liquidaciones de otoño y Black Friday incluidas); "
+        "lo baja `datasets fetch` con git (~1,7 GB)",
+    ),
 )
 
 
@@ -91,6 +100,26 @@ def fetch_hf(folder: Path, *, force: bool = False) -> Path:
             for chunk in response.iter_bytes(1 << 20):
                 out.write(chunk)
     tmp.replace(target)
+    return target
+
+
+STEAMCOZY_URL = "https://github.com/scos-lab/steamcozy-prices.git"
+
+
+def fetch_steamcozy(folder: Path) -> Path:
+    """Clona (o actualiza con `git pull`) el repo de SteamCozy: un CSV por corrida, dos por día. Necesita git."""
+    target = folder / "steamcozy-prices"
+    if (target / ".git").exists():
+        cmd = ["git", "-C", str(target), "pull", "--ff-only", "-q", "--depth", "1"]
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cmd = ["git", "clone", "-q", "--depth", "1", STEAMCOZY_URL, str(target)]
+    try:
+        subprocess.run(cmd, check=True, capture_output=True, text=True, timeout=1800)
+    except FileNotFoundError as exc:
+        raise RuntimeError("Falta git en el PATH") from exc
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError((exc.stderr or str(exc)).strip()[-300:]) from exc
     return target
 
 
@@ -230,6 +259,39 @@ def import_mendeley(store: Store, path: Path) -> int:
     return len(apps)
 
 
+# --- SteamCozy (scos-lab/steamcozy-prices) -------------------------------------------------------------------
+# Carpeta esperada: data/datasets/steamcozy-prices/ (clon del repo; `datasets fetch` lo baja y lo actualiza). Trae
+# data/<AAAA-MM>/<AAAA-MM-DD_HHMM>.csv con appid,cc,currency,initial,final,discount_pct,is_free: precios en la unidad
+# menor de cada moneda (centavos), dos corridas por día y, desde el 11/07/2026, ocho regiones. Los archivos viejos no
+# tienen la columna `cc` y son todos de EE. UU. Solo se toma `us` (US$): un precio por juego y día, el más bajo de las
+# corridas de ese día. Los juegos gratis (is_free o lista en 0) no entran. Es el mínimo «desde que se mide», no el
+# histórico absoluto. Importar lee ~1,5 GB de CSV con DuckDB; tarda un par de minutos.
+def import_steamcozy(store: Store, path: Path) -> int:
+    source = "steamcozy-prices"
+    data = path.parent / "data"
+    if not any(data.glob("*/*.csv")):
+        return 0
+    pattern = str(data).replace("\\", "/") + "/*/*.csv"
+    store.con.execute("DELETE FROM dataset_prices WHERE source = ?", [source])
+    store.con.execute(
+        """
+        INSERT INTO dataset_prices
+        SELECT appid, ?, day, initial / 100.0, final / 100.0, discount_pct FROM (
+            SELECT TRY_CAST(appid AS INTEGER) AS appid,
+                   TRY_CAST(regexp_extract(filename, '(\\d{4}-\\d{2}-\\d{2})_\\d{4}\\.csv$', 1) AS DATE) AS day,
+                   arg_min(TRY_CAST(initial AS DOUBLE), TRY_CAST(final AS DOUBLE)) AS initial,
+                   min(TRY_CAST(final AS DOUBLE)) AS final,
+                   arg_min(TRY_CAST(discount_pct AS INTEGER), TRY_CAST(final AS DOUBLE)) AS discount_pct
+            FROM read_csv(?, header=true, union_by_name=true, filename=true, all_varchar=true, ignore_errors=true)
+            WHERE (cc IS NULL OR cc = 'us') AND COALESCE(is_free, '0') <> '1' AND TRY_CAST(initial AS DOUBLE) > 0
+            GROUP BY 1, 2
+        ) WHERE appid IS NOT NULL AND day IS NOT NULL AND final > 0
+        """,
+        [source, pattern],
+    )
+    return store.con.execute("SELECT count(DISTINCT appid) FROM dataset_prices WHERE source = ?", [source]).fetchone()[0]
+
+
 # PARA SUMAR OTRA FUENTE (por ejemplo un dataset de Kaggle, que pide iniciar sesión y se baja a mano):
 #   1. Agregar un `Source` a SOURCES (su `key` es la carpeta dentro de data/datasets/ y el valor de `source`).
 #   2. Escribir `import_<fuente>(store, path) -> int`: borrar sus filas (`DELETE ... WHERE source = key`), insertar en
@@ -237,9 +299,13 @@ def import_mendeley(store: Store, path: Path) -> int:
 #      devolver cuántos juegos cargó. Tiene que poder repetirse sin duplicar.
 #   3. Registrarla acá: {key: ("nombre del archivo esperado", import_<fuente>)}.
 #   4. Un catálogo se usa solo en el análisis; un dataset de precios además tiene que enchufarse donde se arman los
-#      mínimos históricos (cli.py, junto al `dataset_lows("mendeley")`), porque hoy esa fuente está nombrada ahí.
+#      mínimos históricos (cli.py, en la lista de fuentes de precios de `_known_lows`).
 #   5. Agregar un test con un archivo mínimo en tests/test_datasets.py.
-IMPORTERS = {"huggingface-fronkon": ("games.parquet", import_fronkon), "mendeley": ("PriceHistory.zip", import_mendeley)}
+IMPORTERS = {
+    "huggingface-fronkon": ("games.parquet", import_fronkon),
+    "mendeley": ("PriceHistory.zip", import_mendeley),
+    "steamcozy-prices": ("watchlist.json", import_steamcozy),
+}
 
 
 def import_all(store: Store, folder: Path) -> dict[str, int | None]:

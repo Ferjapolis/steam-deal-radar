@@ -273,7 +273,7 @@ Tablas:
 | `game_details` | ficha de Steam de cada juego (JSON): portada, géneros, categorías, DLC |
 | `purchase_history` | transacciones de cada integrante, importadas de `data/purchases/` |
 | `external_data` | reseñas, CheapShark, GG.deals y nombres de DLC, por juego y fuente (JSON) |
-| `dataset_catalog`, `dataset_prices` | datasets públicos: ficha de cada juego y precios diarios, por fuente |
+| `dataset_catalog`, `dataset_prices` | datasets públicos: ficha de cada juego y precios diarios (US$), por fuente |
 
 ## Fuentes y límites
 
@@ -307,7 +307,7 @@ Los tests mockean Steam e ITAD (no hacen red) e incluyen un recorrido completo `
 
 ```
 uv run deal-radar datasets            # estado: qué fuentes están, cuántos juegos y cuántos de la familia
-uv run deal-radar datasets fetch      # baja el catálogo de Hugging Face (~190 MB)
+uv run deal-radar datasets fetch      # baja el catálogo de Hugging Face (~190 MB) y clona o actualiza SteamCozy (~1,7 GB, necesita git)
 uv run deal-radar datasets import     # normaliza lo bajado a la tabla
 uv run deal-radar datasets show Hades # todo lo que se sabe de un juego, de todas las fuentes
 ```
@@ -320,6 +320,7 @@ uv run deal-radar datasets show Hades # todo lo que se sabe de un juego, de toda
 | **Steam Games Dataset: player count history, price history and data about games** (Mendeley Data, DOI [10.17632/ycy3sy3vj2.1](https://doi.org/10.17632/ycy3sy3vj2.1), publicado el 17/08/2020) | Precio diario en US$ de 1.512 juegos, del 07/04/2019 al 12/08/2020, y nombre y fecha de salida de cada título. | <https://data.mendeley.com/datasets/ycy3sy3vj2/1> | Manual, desde el navegador (Mendeley bloquea la descarga automática) |
 
 Al buscarlo en Mendeley usá el título completo o el enlace de arriba: «STEAM» también nombra a la educación (ciencia, tecnología, ingeniería, arte y matemática) y salen otros datasets que no tienen que ver.
+| **steamcozy-prices** (GitHub, scos-lab; código MIT, precios de la API pública de Steam) | Precio de la tienda de EE. UU. (US$) de ~32.000 juegos, dos veces por día desde el 11/07/2026: incluye las liquidaciones de otoño y el Black Friday de 2026. Es el mínimo «desde que se mide», no el absoluto. | <https://github.com/scos-lab/steamcozy-prices> | Automática: `deal-radar datasets fetch` (`git clone`, y `git pull` para actualizar) |
 
 Otras fuentes conocidas que **no** se importan hoy (las dos primeras son del mismo tipo que las usadas):
 - [Steam Store Games (Kaggle, nikdavis)](https://www.kaggle.com/datasets/nikdavis/steam-store-games): ficha de unos 27.000 juegos, sin historial de precios. Kaggle pide iniciar sesión.
@@ -349,6 +350,15 @@ uv run deal-radar datasets           # estado: juegos por fuente y cuántos son 
 
 Cada `.csv` del zip es un juego (el appid es el primer número del nombre del archivo) y necesita las columnas `Date`, `Initialprice` y `Finalprice`; el descuento se recalcula con los precios. El dataset no declara la unidad (en la copia real vienen en dólares, con centavos): si ningún precio tiene decimales se toman como centavos. Las fechas de salida de `applicationInformation.csv` vienen como `21-Dec-17`; también se leen `2018-01-02` y `15-03-2019`. Sus precios entran como una fuente más de mínimos históricos: se usa solo si no hay otro mínimo o si es más bajo que el conocido, y se traslada a tu tienda por proporción como el de GG.deals. `datasets` (estado) cuenta solo el catálogo, así que sin `applicationInformation.csv` esta fuente aparece con 0 juegos aunque los precios sí estén cargados. Cubre pocos títulos y de 2019 a 2020: en la lista de deseos de la familia alcanza a 68 de 621 juegos.
 
-**3. Otra fuente (por ejemplo Kaggle, que pide iniciar sesión).** Hay que agregar su importador en [datasets.py](src/deal_radar/datasets.py): un `Source` en `SOURCES`, una función `import_<fuente>(store, path)` que borre sus filas, inserte en `dataset_catalog` y/o `dataset_prices` (US$) y devuelva cuántos juegos cargó, su alta en `IMPORTERS` y un test con un archivo mínimo. Si son precios, además hay que enchufarla donde se arman los mínimos históricos (hoy el código nombra solo a `mendeley`). Los pasos están comentados junto a `IMPORTERS`.
+**3. SteamCozy (automática, necesita `git`).** Un repo de GitHub que guarda los precios de Steam dos veces por día (06:17 y 18:17 UTC) en `data/AAAA-MM/AAAA-MM-DD_HHMM.csv`, con `appid,cc,currency,initial,final,discount_pct,is_free` en centavos y, desde el 11/07/2026, ocho regiones (los archivos anteriores son solo de EE. UU. y no traen `cc`). El README del repo dice ~8.000 juegos, pero hoy cada corrida trae ~32.000.
+
+```
+uv run deal-radar datasets fetch     # git clone --depth 1 la primera vez (~1,7 GB: 1,5 GB de CSV); después, git pull
+uv run deal-radar datasets import    # lee todos los CSV con DuckDB (~1 minuto)
+```
+
+Solo se toma la región `us` (US$): un precio por juego y día, el más bajo de las corridas de ese día, sin juegos gratis. Entra como una fuente más de mínimos históricos con la misma regla que Mendeley (se compara la proporción mínimo / lista y se traslada a tu tienda), y en el veredicto aparece como «en Steam EE. UU. (desde 07/2026)». Con tu lista cubre 530 de 621 juegos y en 29 baja el mínimo que daban GG.deals o CheapShark (sin cambiar ningún veredicto). Como es un mínimo «desde que se mide», cuanto más pase el tiempo más se parece al real: para mantenerlo al día, `datasets fetch` y `datasets import` otra vez. El repo aclara que el código es MIT y que los números son datos de una API pública.
+
+**4. Otra fuente (por ejemplo Kaggle, que pide iniciar sesión).** Hay que agregar su importador en [datasets.py](src/deal_radar/datasets.py): un `Source` en `SOURCES`, una función `import_<fuente>(store, path)` que borre sus filas, inserte en `dataset_catalog` y/o `dataset_prices` (US$) y devuelva cuántos juegos cargó, su alta en `IMPORTERS` y un test con un archivo mínimo. Si son precios, además hay que enchufarla donde se arman los mínimos históricos (hoy el código nombra a `mendeley` y `steamcozy-prices`). Los pasos están comentados junto a `IMPORTERS`.
 
 **Qué se usa del catálogo en el análisis:** en la ficha de cada juego de la lista de deseos, las horas de juego típicas (mediana de la comunidad, que no se infla con los pocos que juegan cientos de horas), cuánto cuesta cada hora a este precio (verde hasta US$0,50 por hora, rojo desde US$2), los dueños estimados y cuánto hace que salió; en la lista, el orden «menor costo por hora de juego»; y en *Análisis → Deseos*, la tarjeta «Valor por hora» con los 15 mejores y los 10 más caros. Es una referencia de la comunidad, no de tu grupo, y no cambia los veredictos. Sin catálogo importado todo sigue igual.

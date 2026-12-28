@@ -33,7 +33,7 @@ def test_import_fronkon_normalizes_and_skips_bad_rows(tmp_path):
     _parquet(folder / "huggingface-fronkon" / "games.parquet")
     store = Store(tmp_path / "x.duckdb")
     done = datasets.import_all(store, folder)
-    assert done == {"huggingface-fronkon": 2, "mendeley": None}  # el repetido y el de appid inválido no entran
+    assert done == {"huggingface-fronkon": 2, "mendeley": None, "steamcozy-prices": None}  # el repetido y el de appid inválido no entran
     row = store.catalog_rows(355680)["huggingface-fronkon"]
     assert (row["release_date"], row["owners_low"], row["owners_high"], row["metacritic"], row["genres"]) == ("2019-09-19", 50000, 100000, 69, ["Strategy"])
     assert "release_date" not in store.catalog_rows(1)["huggingface-fronkon"]  # «Coming soon» no es una fecha
@@ -132,4 +132,34 @@ def test_known_lows_use_mendeley_only_when_it_is_lower_or_alone(tmp_path):
     assert lows[2][0] == 5.0 and lows[2][2] == "GG.deals"
     assert lows[3][0] == 9.0 and lows[3][2].startswith("Mendeley")
     assert lows[4] == (7.96, None, "GG.deals", 39.99)  # se compara la proporción, no los dólares: Mendeley no lo pisa
+    store.close()
+
+
+def test_import_steamcozy_takes_us_prices_and_lowest_run_of_the_day(tmp_path):
+    root = tmp_path / "datasets" / "steamcozy-prices"
+    (root / "data" / "2026-07").mkdir(parents=True)
+    (root / "watchlist.json").write_text("[]", encoding="utf-8")
+    # archivo viejo: sin columna cc (todo EE. UU.)
+    (root / "data" / "2026-07" / "2026-07-11_0631.csv").write_text(
+        "appid,currency,initial,final,discount_pct,is_free\n400,USD,999,999,0,0\n620,USD,999,499,50,0\n730,USD,0,0,0,1\n", encoding="utf-8")
+    # dos corridas del mismo día, con regiones: se queda la más barata de EE. UU. y se ignora Alemania
+    header = "appid,cc,currency,initial,final,discount_pct,is_free\n"
+    (root / "data" / "2026-07" / "2026-07-12_0617.csv").write_text(header + "620,us,USD,999,499,50,0\n620,de,EUR,899,100,89,0\n", encoding="utf-8")
+    (root / "data" / "2026-07" / "2026-07-12_1817.csv").write_text(header + "620,us,USD,999,199,80,0\n", encoding="utf-8")
+    store = Store(tmp_path / "x.duckdb")
+    assert datasets.import_all(store, tmp_path / "datasets")["steamcozy-prices"] == 2  # 400 y 620; el gratis (730) no entra
+    assert store.con.execute("SELECT count(*) FROM dataset_prices WHERE appid = 620").fetchone()[0] == 2  # dos días
+    low, day, regular = store.dataset_lows("steamcozy-prices")[620]
+    assert (low, day.isoformat(), regular) == (1.99, "2026-07-12", 9.99)  # centavos a dólares; la corrida más barata del día
+    n = store.con.execute("SELECT discount_pct FROM dataset_prices WHERE appid = 620 AND day = DATE '2026-07-12'").fetchone()[0]
+    assert n == 80
+    assert datasets.import_all(store, tmp_path / "datasets")["steamcozy-prices"] == 2  # se puede repetir sin duplicar
+    assert store.con.execute("SELECT count(*) FROM dataset_prices WHERE source = 'steamcozy-prices'").fetchone()[0] == 3
+    store.close()
+
+
+def test_known_lows_use_steamcozy_label(tmp_path):
+    store = Store(tmp_path / "x.duckdb")
+    store.con.execute("INSERT INTO dataset_prices VALUES (1, 'steamcozy-prices', DATE '2026-12-20', 20, 5, 75)")
+    assert cli._known_lows(store)[1][2] == "SteamCozy (desde 07/2026)"
     store.close()
