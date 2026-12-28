@@ -44,6 +44,7 @@ def build_site(
     catalog: dict[int, dict] | None = None,
     dlc: dict[int, dict] | None = None,
 ) -> Path:
+    no_library: list[str] | None = None,
     counts = Counter(r.verdict for r in reports)
     dlc = dlc or {}
     full = details
@@ -63,6 +64,7 @@ def build_site(
         "achievements": achievements,
         "fx": fx,
         "purchases": purchases,
+        "no_library": no_library or [],  # integrantes de los que Steam no entrega la biblioteca (perfil privado)
         "library": _library_json(playtime, details, reviews or {}, shops or {}, family, library_prices or {}, reports, dlc),
         "games": [
             {

@@ -899,6 +899,12 @@ def _purchases_payload(store: Store, settings: Settings, path_text: str, fx_kind
     return {"order": list(views), "views": views, "games": games, "members": list(library_by_name) or list(singles)}
 
 
+def _no_library(store: Store, settings: Settings) -> list[str]:
+    """Integrantes sin ningún juego guardado (perfil privado) cuando el resto sí tiene biblioteca."""
+    libraries = store.member_libraries()
+    return [m.name for m in settings.members() if m.steamid not in libraries] if libraries else []
+
+
 def _list_weights(store: Store, index: dict[str, int], transactions: list) -> dict[str, float]:
     """Precio de lista de hoy (US$) de los juegos de pedidos con varios títulos, para repartir lo cobrado."""
     from .purchases import normalize_title
@@ -924,6 +930,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
             if gg.get("retail_low"):  # se suma a lo de CheapShark; la web muestra los dos mínimos
                 shops[appid] = {**shops.get(appid, {}), "official_low": gg["retail_low"], "gg_url": gg.get("url")}
         family = _family_insights(store)
+        no_library = _no_library(store, settings)
         history = _history(store, settings, reports, today)
         playtime = _playtime(store)
         engagement = _engagement(store, today)
@@ -967,6 +974,7 @@ def _build_web(settings: Settings, args: argparse.Namespace) -> Path:
         achievements=achievements,
         fx=fx,
         purchases=purchases,
+        no_library=no_library,
         dlc=dlc,
         catalog=catalog,
         today=today,

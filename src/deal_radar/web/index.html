@@ -209,6 +209,7 @@
   .ext:hover { color: var(--pink); }
   li a:hover { text-decoration: underline 3px var(--pink); }
 
+  .no-lib { border: 1.5px solid var(--ink); background: var(--cyan); font-size: .8rem; padding: 8px 12px; margin: 0 0 10px; }
   .chip { border: 1.5px solid var(--ink); border-radius: 0; background: transparent; font: 500 .72rem var(--mono); padding: 1px 8px; }
   .chip.want { background: #c4efed; color: var(--ink); border-color: var(--ink); }
   .chip.owned { background: #d3ecdb; color: var(--ink); border-color: var(--ink); }
@@ -423,6 +424,7 @@
       </div>
     </aside>
     <div class="list-col">
+      <p class="no-lib" id="no-lib" role="note" hidden></p>
       <details id="sagas-box" hidden>
         <summary>Sagas que el grupo ya juega y todavía le faltan juegos</summary>
         <ul id="sagas"></ul>
@@ -2401,7 +2403,9 @@
       if (m.last_purchase) { last.append(fmtDate(m.last_purchase.date)); if (m.last_purchase.title) last.append(el("div", m.last_purchase.title, "muted")); last.title = `${m.last_purchase.count} transacciones cargadas`; }
       else last.append(el("span", "Sin historial", "muted"));
       const cell = el("td", "", "actions"); cell.append(up, pick, del);
-      tr.append(el("td", m.name), el("td", `…${m.id_tail}`), last, cell);
+      const nameTd = el("td", m.name);
+      if ((data.no_library ?? []).includes(m.name)) nameTd.append(el("div", "Biblioteca privada: Steam no la entrega", "muted"));
+      tr.append(nameTd, el("td", `…${m.id_tail}`), last, cell);
       rows.append(tr);
     }
     const memberMsg = el("p", "", "msg");
@@ -2603,6 +2607,11 @@
         const fill = (id, values) => $(id).append(...[...new Set(values)].sort((a, b) => a.localeCompare(b, "es")).map((v) => new Option(v, v)));
         fill("lib-genre", (data.library ?? []).flatMap((g) => g.details?.genres ?? []));
         fill("lib-category", (data.library ?? []).flatMap((g) => g.details?.categories ?? []));
+      if (data.no_library?.length) {
+        const note = $("no-lib");
+        note.textContent = `Sin biblioteca de ${data.no_library.join(", ")}: su perfil es privado y Steam no entrega sus juegos, así que no cuentan como «ya lo tiene». Para incluirlos: Steam > Perfil > Privacidad > Detalles del juego: Público, y volvé a correr sync.`;
+        note.hidden = false;
+      }
         for (const id of ["lib-genre", "lib-category", "lib-sort", "lib-unplayed", "lib-sale", "lib-wished"]) $(id).onchange = () => buildLibrary();
         bindDlc("lib-hide-dlc");
         $("lib-search").oninput = () => buildLibrary();

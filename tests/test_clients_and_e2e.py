@@ -399,6 +399,7 @@ def test_family_sync_and_web(tmp_path, monkeypatch):
     assert cli.main(["--env", str(env), "web", "--no-open"]) == 0
     data = json.loads((served[0] / "data.json").read_text(encoding="utf-8"))
     assert data["family"]["members"] == ["Ana", "Fer"] and data["family"]["has_library"]
+    assert data["no_library"] == ["Ana"]  # su perfil es privado: la web avisa que no hay biblioteca
     game = next(g for g in data["games"] if g["appid"] == 20)["family"]
     assert game["wanted_by"] == ["Ana", "Fer"] and game["saga"] == "Portal" and game["saga_owned"] == ["Portal"]
 
