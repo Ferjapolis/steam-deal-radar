@@ -1685,10 +1685,31 @@
       el("p", "Es un orden de gustos, no una promesa: no mira el precio. Para decidir si conviene ahora, mirá el veredicto. No incluye lo que la persona ya tiene.", "muted"));
   }
 
+  function buildDiscoveries() {
+    const r = data.recommendations, names = crew.filter((n) => r?.discover?.[n]?.length);
+    if (!names.length) return null;
+    const pick = el("select");
+    pick.append(...names.map((n) => new Option(n, n)));
+    const detail = el("div");
+    const draw = () => {
+      detail.replaceChildren(table(["Juego", "Afinidad", "Por qué", "Reseñas", "Precio de lista", "Llegó a bajar"], r.discover[pick.value].map((g) => {
+        const link = Object.assign(el("a", g.year ? `${g.title} (${g.year})` : g.title, "ext"), { href: `https://store.steampowered.com/app/${g.appid}/`, target: "_blank", rel: "noopener" });
+        const why = [g.because.games.length ? `se parece a ${g.because.games.join(" y ")}` : "", g.because.tags.length ? g.because.tags.join(", ") : ""].filter(Boolean).join(" · ");
+        return [link, `${g.fit}%`, why || "—", `${g.percent}% de ${g.reviews.toLocaleString("es-AR")}`, usd(g.price), g.max_cut ? `−${g.max_cut}%` : "—"];
+      })));
+    };
+    pick.onchange = draw;
+    draw();
+    return playCard("Para mirar: juegos que no están en ninguna lista",
+      el("p", "Entre los juegos mejor reseñados de Steam (85 % o más de reseñas positivas y 500 o más reseñas), los que más se parecen a lo que cada persona juega y que nadie del grupo tiene ni deseó. Los muy populares pierden un poco de afinidad para que no se llene de éxitos que ya conocen.", "muted"),
+      field("Integrante", pick), detail,
+      el("p", "El precio de lista es el del catálogo público (puede estar desactualizado) y «llegó a bajar» es el mayor descuento que se le conoce, cuando hay dato. Mirá el precio de hoy en Steam antes de comprar.", "muted"));
+  }
+
   function buildAnProfile(box) {
     if (box.dataset.built) return;
     box.dataset.built = "1";
-    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildEngagement(), buildRecommendations()].filter(Boolean);
+    const top = [buildRadar(), buildHeatmap()].filter(Boolean), more = [buildGenreBalance(), buildCoverage()].filter(Boolean), wide = [buildEngagement(), buildRecommendations(), buildDiscoveries()].filter(Boolean);
     const nodes = [];
     for (const group of [top, more, wide]) if (group.length) { const pair = el("div", "", "pair"); pair.append(...group); nodes.push(pair); }
     box.replaceChildren(...(nodes.length ? nodes : [el("p", "No hay bibliotecas guardadas: poné STEAM_API_KEY en .env y corré sync.", "muted")]));

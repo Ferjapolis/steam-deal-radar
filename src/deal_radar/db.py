@@ -468,6 +468,28 @@ class Store:
         names = [d[0] for d in cur.description]
         return {row[0]: dict(zip(names, row)) for row in cur.fetchall()}  # ORDER BY DESC: la fuente preferida pisa al final
 
+    def discovery_catalog(self, min_reviews: int, min_ratio: float) -> list[dict]:
+        """Juegos del catálogo público bien reseñados y de pago, para proponer lo que nadie del grupo tiene."""
+        cur = self.con.execute(
+            """
+            SELECT appid, name, release_date, price, positive, negative, developers
+            FROM dataset_catalog
+            WHERE source = 'huggingface-fronkon' AND price > 0 AND release_date <= current_date
+              AND positive + negative >= ? AND positive * 1.0 / (positive + negative) >= ?
+            """,
+            [min_reviews, min_ratio],
+        )
+        names = [d[0] for d in cur.description]
+        out = []
+        for row in cur.fetchall():
+            item = dict(zip(names, row))
+            try:
+                item["developers"] = json.loads(item["developers"] or "[]")
+            except ValueError:
+                item["developers"] = []
+            out.append(item)
+        return out
+
     def dataset_appids(self, source: str) -> set[int]:
         """Juegos que una fuente conoce, ya sea en el catálogo o con precios."""
         rows = self.con.execute(

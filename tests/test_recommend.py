@@ -85,3 +85,38 @@ def test_fetch_tags_and_names_parse_steam_answers():
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         assert fetch_tags(client, [5, 6, 7], "AR") == {5: [[1, 10], [2, 3]]}
         assert fetch_tag_names(client) == {1: "Metroidvania"}
+
+
+def test_discovery_pool_keeps_the_best_reviewed_outside_the_lists():
+    from datetime import date
+    from deal_radar.recommend import discovery_pool, wilson
+
+    def game(appid, positive, negative):
+        return {"appid": appid, "name": f"J{appid}", "price": 5.0, "release_date": date(2020, 1, 1), "positive": positive, "negative": negative, "developers": []}
+
+    catalog = [game(1, 950, 50), game(2, 19, 1), game(3, 9500, 500), game(4, 900, 100)]
+    pool = discovery_pool(catalog, exclude={3}, size=2)
+    assert list(pool) == [1, 4]  # el 3 ya está en una lista; 2 tiene pocas reseñas y pierde contra el 1 y el 4
+    assert pool[1]["percent"] == 95 and pool[1]["reviews"] == 1000 and pool[1]["year"] == 2020
+    assert wilson(19, 1) < wilson(950, 50)
+
+
+def test_discoveries_follow_each_profile_and_penalise_the_very_popular():
+    rows = [("s1", 10, "Hollow A", 900, 0, None), ("s2", 12, "Arena", 3000, 0, None)]
+    pool = {
+        40: {"title": "Metroidvania chico", "price": 8.0, "year": 2022, "reviews": 600, "percent": 95, "developers": []},
+        41: {"title": "Metroidvania famoso", "price": 20.0, "year": 2018, "reviews": 60000, "percent": 97, "developers": []},
+        42: {"title": "Otro shooter", "price": 10.0, "year": 2020, "reviews": 900, "percent": 90, "developers": []},
+    }
+    tags = {10: [[METROIDVANIA, 900]], 12: [[SHOOTER, 900]], 40: [[METROIDVANIA, 800]], 41: [[METROIDVANIA, 800]], 42: [[SHOOTER, 800]]}
+    base = dict(
+        members={"s1": "Ana", "s2": "Beto"}, rows=rows, wishlists={}, tags=tags, tag_names={METROIDVANIA: "Metroidvania", SHOOTER: "Shooter"},
+        details={10: STORY, 12: VERSUS}, catalog={10: {"avg_playtime": 10}}, titles={10: "Hollow A", 12: "Arena"}, wishlist_games={},
+    )
+    from deal_radar.recommend import build_recommendations
+    out = build_recommendations(**base, pool=pool, lows={40: (2.0, None, "SteamCozy", 8.0)})["discover"]
+    assert [g["appid"] for g in out["Ana"]] == [40, 41]  # el famoso pierde un poco aunque tenga las mismas etiquetas
+    assert out["Ana"][0]["fit"] == 100 and out["Ana"][1]["fit"] < 100
+    assert out["Ana"][0]["max_cut"] == 75 and out["Ana"][1]["max_cut"] is None
+    assert [g["appid"] for g in out["Beto"]] == [42]
+    assert out["Ana"][0]["because"]["games"] == ["Hollow A"]

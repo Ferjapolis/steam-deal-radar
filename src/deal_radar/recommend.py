@@ -14,6 +14,11 @@ from collections import Counter
 from .engagement import estimate_hours, game_kind
 
 TOP_PER_MEMBER = 25
+TOP_DISCOVER = 20
+POOL_SIZE = 2500  # candidatos de afuera de las listas que se analizan (cada uno cuesta etiquetas a pedir a Steam)
+MIN_REVIEWS = 500
+MIN_RATIO = 0.85
+POPULAR_PENALTY = 0.15  # lo muy popular pierde hasta este % de afinidad, para que no se llene de éxitos conocidos
 MIN_WEIGHT = 0.05  # un juego que casi no se tocó no define gustos
 STORY_FLOOR = 0.15  # peso mínimo de un juego de historia que se empezó
 DEV_BONUS = 0.35  # sumar al vector las etiquetas «dev:<estudio>» pesa menos que un género
@@ -33,6 +38,36 @@ def _vector(tags: list[list[int]] | None, developers: list[str] | None, idf: dic
     for dev in developers or []:
         vec[f"d:{dev}"] = DEV_BONUS * idf.get(f"d:{dev}", 1.0)
     return vec
+
+
+def wilson(positive: int, negative: int, z: float = 1.96) -> float:
+    """Cota inferior del % de reseñas positivas: 95 % de 20 reseñas vale menos que 95 % de 20.000."""
+    n = positive + negative
+    if not n:
+        return 0.0
+    p = positive / n
+    return (p + z * z / (2 * n) - z * math.sqrt((p * (1 - p) + z * z / (4 * n)) / n)) / (1 + z * z / n)
+
+
+def discovery_pool(catalog: list[dict], exclude: set[int], size: int = POOL_SIZE) -> dict[int, dict]:
+    """Los mejor reseñados del catálogo que no están en ninguna lista del grupo."""
+    ranked = sorted((g for g in catalog if g["appid"] not in exclude), key=lambda g: -wilson(g["positive"], g["negative"]))[:size]
+    return {
+        g["appid"]: {
+            "title": g["name"], "price": g["price"], "year": g["release_date"].year if g.get("release_date") else None,
+            "reviews": g["positive"] + g["negative"], "percent": round(100 * g["positive"] / (g["positive"] + g["negative"])),
+            "developers": g.get("developers") or [],
+        }
+        for g in ranked
+    }
+
+
+def _low_of(appid: int, lows: dict[int, tuple] | None) -> dict:
+    """Cuánto llegó a bajar según el mínimo conocido (proporción contra su precio de lista, que es lo comparable)."""
+    known = (lows or {}).get(appid)
+    if not known or not known[3]:
+        return {"max_cut": None, "low_source": None}
+    return {"max_cut": max(0, round(100 * (1 - known[0] / known[3]))), "low_source": known[2]}
 
 
 def _game_weight(minutes: int, estimate: float | None, kind: str) -> float:
@@ -63,20 +98,26 @@ def build_recommendations(
     titles: dict[int, str],
     wishlist_games: dict[int, dict],  # appid -> {"verdict", "price", ...} lo que la web ya sabe de cada juego
     dlc: set[int] | frozenset[int] = frozenset(),
+    pool: dict[int, dict] | None = None,  # discovery_pool(): juegos de afuera de las listas, con sus datos
+    lows: dict[int, tuple] | None = None,  # appid -> (mínimo, día, fuente, precio de lista), para decir cuánto bajó
     top: int = TOP_PER_MEMBER,
+    top_discover: int = TOP_DISCOVER,
 ) -> dict:
     """{integrante: [{appid, title, fit, because: {games, tags}, wanted_by, verdict}]} y `fit` de cada juego."""
     titles = {**{r[1]: r[2] for r in rows if r[2]}, **titles}  # los juegos de la biblioteca que no están en la lista traen su nombre en la fila
-    universe = set(wishlist_games) | {r[1] for r in rows if r[3]}
+    pool = pool or {}
+    universe = set(wishlist_games) | {r[1] for r in rows if r[3]} | set(pool)
     docs = len([a for a in universe if tags.get(a)]) or 1
     freq: Counter = Counter()
     for appid in universe:
-        keys = {f"t{t}" for t, _ in (tags.get(appid) or [])[:20]} | {f"d:{d}" for d in (details.get(appid) or {}).get("developers") or []}
+        devs = (details.get(appid) or {}).get("developers") or (pool.get(appid) or {}).get("developers") or []
+        keys = {f"t{t}" for t, _ in (tags.get(appid) or [])[:20]} | {f"d:{d}" for d in devs}
         freq.update(keys)
     idf = {k: math.log((1 + docs) / (1 + n)) + 1.0 for k, n in freq.items()}
 
     def vec(appid: int) -> dict[str, float]:
-        return _vector(tags.get(appid), (details.get(appid) or {}).get("developers"), idf)
+        devs = (details.get(appid) or {}).get("developers") or (pool.get(appid) or {}).get("developers")
+        return _vector(tags.get(appid), devs, idf)
 
     owned: dict[str, set[int]] = {}
     for steamid, appid, *_ in rows:
@@ -87,8 +128,18 @@ def build_recommendations(
         for appid in appids:
             wanted.setdefault(appid, []).append(members.get(steamid, steamid))
 
+    def because(profile: dict, contrib: list, v: dict) -> dict:
+        by_game = sorted(((w * _cosine(cv, v), a) for w, a, cv in contrib), reverse=True)[:BECAUSE_GAMES]
+        shared = sorted(((profile.get(k, 0.0) * x, k) for k, x in v.items() if k.startswith("t") and k in profile), reverse=True)[:BECAUSE_TAGS]
+        return {
+            "games": [titles.get(a) or f"app {a}" for s, a in by_game if s > 0],
+            "tags": [tag_names.get(int(k[1:]), k) for _, k in shared],
+        }
+
     candidates = {a: vec(a) for a in wishlist_games if a not in dlc and tags.get(a)}
+    discover_candidates = {a: vec(a) for a in pool if a not in dlc and tags.get(a)}
     out: dict[str, list[dict]] = {}
+    found: dict[str, list[dict]] = {}
     fit: dict[int, list[dict]] = {}
     for steamid, who in members.items():
         profile: dict[str, float] = {}
@@ -113,31 +164,41 @@ def build_recommendations(
             score = _cosine(profile, v)
             if score > 0:
                 scored.append((score, appid, v))
-        if not scored:
-            continue
         scored.sort(key=lambda s: -s[0])
-        best = scored[0][0] or 1.0
+        best = scored[0][0] if scored else 1.0
         rows_out = []
         for rank, (score, appid, v) in enumerate(scored):
             percent = round(100 * score / best)
             if rank < top:
-                by_game = sorted(((w * _cosine(cv, v), a) for w, a, cv in contrib), reverse=True)[:BECAUSE_GAMES]
-                shared = sorted(((profile.get(k, 0.0) * x, k) for k, x in v.items() if k.startswith("t") and k in profile), reverse=True)[:BECAUSE_TAGS]
                 rows_out.append({
                     "appid": appid,
                     "title": titles.get(appid) or (details.get(appid) or {}).get("name") or f"app {appid}",
                     "fit": percent,
-                    "because": {
-                        "games": [titles.get(a) or f"app {a}" for s, a in by_game if s > 0],
-                        "tags": [tag_names.get(int(k[1:]), k) for _, k in shared],
-                    },
+                    "because": because(profile, contrib, v),
                     "wanted_by": sorted(wanted.get(appid, [])),
                     "verdict": (wishlist_games.get(appid) or {}).get("verdict"),
                 })
             if percent >= FIT_MIN:
                 fit.setdefault(appid, []).append({"member": who, "fit": percent})
-        out[who] = rows_out
+        if rows_out:
+            out[who] = rows_out
+        # juegos de afuera de las listas: lo mismo, con un descuento a lo muy popular
+        picks = []
+        for appid, v in discover_candidates.items():
+            score = _cosine(profile, v)
+            if score > 0:
+                popularity = min(max(math.log10(max(pool[appid]["reviews"], 1) / MIN_REVIEWS) / 2, 0.0), 1.0)
+                picks.append((score * (1 - POPULAR_PENALTY * popularity), appid, v))
+        picks.sort(key=lambda s: -s[0])
+        if picks:
+            best = picks[0][0] or 1.0
+            found[who] = [
+                {**{k: pool[appid][k] for k in ("title", "price", "year", "reviews", "percent")}, "appid": appid,
+                 "fit": round(100 * score / best), "because": because(profile, contrib, v), **_low_of(appid, lows)}
+                for score, appid, v in picks[:top_discover]
+            ]
     return {
         "members": out,
+        "discover": found,
         "fit": {a: sorted(v, key=lambda x: -x["fit"])[:3] for a, v in fit.items()},
     }

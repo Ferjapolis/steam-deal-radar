@@ -35,7 +35,7 @@ from .itad import ItadClient
 from .report import default_csv_path, render_calendar, render_reports, write_csv
 from .deck import fetch_deck
 from .engagement import build_engagement
-from .recommend import build_recommendations
+from .recommend import MIN_RATIO, MIN_REVIEWS, build_recommendations, discovery_pool
 from .steam import (
     INFO_BATCH,
     PRICE_BATCH,
@@ -423,11 +423,21 @@ def _sync_deck(store: Store, http: httpx.Client, now: datetime) -> None:
     console.print(f"Steam Deck: [bold]{saved}[/] juegos consultados" + (f" ({left} pendientes para el próximo sync)." if left else "."))
 
 
+def _discovery_pool(store: Store) -> dict[int, dict]:
+    """Los mejor reseñados del catálogo público que no están en la lista de deseos ni en ninguna biblioteca."""
+    catalog = store.discovery_catalog(MIN_REVIEWS, MIN_RATIO)
+    if not catalog:
+        return {}
+    taken = {g.appid for g in store.wishlist_games()} | {a for lib in store.member_libraries().values() for a in lib}
+    return discovery_pool(catalog, taken)
+
+
 def _sync_tags(store: Store, http: httpx.Client, country: str, now: datetime) -> None:
     """Etiquetas de usuario (género fino, ambientación, estilo) de la lista de deseos y de lo que cada
     integrante jugó: alimentan las recomendaciones. Se renuevan cada 30 días; si Steam falla se sigue sin ellas."""
     appids = {g.appid for g in store.wishlist_games()}
     appids |= {r[1] for r in store.member_playtime() if r[3]}
+    appids |= set(_discovery_pool(store))
     known = store.external("tags")
     pending = sorted(a for a in appids if a not in known or now - known[a][1] >= TAGS_MAX_AGE)
     if not pending:
@@ -763,6 +773,8 @@ def _recommendations(store: Store, reports, details: dict, dlc_map: dict) -> dic
         titles=store.titles(),
         wishlist_games={r.appid: {"verdict": r.verdict} for r in reports},
         dlc=set(dlc_map),
+        pool=_discovery_pool(store),
+        lows=_known_lows(store),
     )
 
 
